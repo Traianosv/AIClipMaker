@@ -1,0 +1,165 @@
+<div align="center">
+
+<img src="docs/screenshots/clip.gif" width="220" alt="An exported clip: animated word-by-word captions, hook headline and brand logo" />
+
+# AI Clip Maker
+
+**One long video in. Ranked, captioned, ready-to-post vertical clips out.**
+
+Turn podcasts, interviews and game streams into TikTok, YouTube Shorts and Instagram Reels clips,
+on your own computer, with free AI models and your own API keys.
+
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
+![FFmpeg](https://img.shields.io/badge/FFmpeg-render-007808?logo=ffmpeg&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+
+</div>
+
+![Ranked clips with scores, hooks and reasons](docs/screenshots/results.png)
+
+## Why
+
+Clipping a 2-hour podcast by hand takes an afternoon. AI Clip Maker watches the whole thing, finds the moments
+that work on their own, scores them like an editor would, reframes them to 9:16, burns in animated captions and
+hands you a posting kit, usually in a few minutes. Everything runs locally; only short text prompts go to the
+AI model you choose (or nothing at all in **Private** mode).
+
+## Features
+
+**Finding the best moments**
+- Transcribes with Whisper large-v3 (local on Apple Silicon via MLX, or Groq in the cloud)
+- An AI "director" scores every candidate on hook, clarity, payoff, emotion, pacing, value, loop and visual
+  (weighted 0–100), explains *why*, flags risks, and re-cuts the start and end on word boundaries
+- **Gaming / stream mode**: a "hype" curve from loudness spikes, on-screen action, live-chat bursts and shouted
+  reactions finds the plays worth clipping, even in 6-hour streams
+- Topic search ("find moments about pricing"), clip length presets, 3 / 5 / 10 clips
+- English and Greek, including translated captions
+
+**Editing**
+- Live 9:16 preview that matches the export frame for frame
+- Drag and resize captions and the hook headline; 12 fonts, colours, outline or box, word-by-word highlight
+- Colour grade: brightness, contrast, saturation, warmth, tint, sharpen, vignette and one-click looks
+- Transcript editing: cut words, fix typos, trim start and end, remove silences and filler words, punch-ins
+- Smart reframing: follows the active speaker; **stream layout** puts the facecam on top and gameplay below
+
+**Shipping**
+- Export MP4 or MOV up to 4K, loudness-normalised (-14 LUFS), with SRT/ASS captions, cover image, titles,
+  hashtags and platform-ready descriptions
+- Select several clips and download them as **one ZIP**
+- **Brand presets**: your logo, caption look and colour grade, applied in one click or to every new project
+- **Post directly** to YouTube Shorts, TikTok (as a draft) and Instagram Reels with your own developer apps
+
+## Screenshots
+
+| Editor with brand logo | Processing |
+|---|---|
+| ![Clip editor](docs/screenshots/editor.png) | ![Live progress](docs/screenshots/progress.png) |
+| **New project** | **API keys** |
+| ![New project](docs/screenshots/new-project.png) | ![Settings: API keys](docs/screenshots/settings.png) |
+
+<p align="center"><img src="docs/screenshots/brands.png" width="70%" alt="Brand presets" /></p>
+
+<sub>Demo footage is a synthetic video made for this README (text-to-speech voice over animated gradients).</sub>
+
+## Quick start
+
+Requirements: macOS (Apple Silicon recommended), Python 3.12, Node.js 20+, pnpm and FFmpeg with libass.
+Linux should work too (it falls back to faster-whisper) but is less tested.
+
+```bash
+git clone https://github.com/TraianosVasileiou/ai-clip-maker.git
+cd ai-clip-maker
+
+brew install ffmpeg-full python@3.12 pnpm node     # macOS; ffmpeg-full includes libass for captions
+python3.12 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
+pnpm --dir frontend install
+
+./run.sh                                            # API on :8000, app on http://localhost:3000
+```
+
+Then open **Settings → API keys** and paste at least one key:
+
+| Key | Get it | Used for |
+|---|---|---|
+| Google Gemini (free, recommended) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Scoring and ranking moments |
+| OpenRouter (free models) | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) | Backup scoring, translation |
+| Groq (optional, free tier) | [console.groq.com/keys](https://console.groq.com/keys) | Much faster cloud transcription |
+
+Keys are written to `.env` in the project folder (git-ignored, owner-only permissions) and take effect immediately.
+The app never sends a stored key back to the browser. You can also copy `.env.example` to `.env` and edit it.
+
+> The first transcription downloads the local Whisper model (about 3 GB). Later runs are fast.
+
+## How it works
+
+```
+video ─► probe + audio ─► transcribe (Whisper) ─► candidate windows ─► AI pre-filter ─► AI director scoring
+                                    │                                                         │
+              gaming: hype curve (loudness, motion, chat, reactions)              re-cut on word boundaries
+                                                                                              │
+       posting kit ◄─ final render (FFmpeg + libass) ◄─ your edits in the live editor ◄─ ranked clips + previews
+```
+
+- **Backend**: FastAPI + SQLite, a resumable job queue, FFmpeg (VideoToolbox on macOS) for previews and renders
+- **Frontend**: Next.js 16, React 19, Tailwind CSS 4; the player draws captions and grade live so edits are instant
+- **Models**: every model ID and fallback chain lives in [`backend/config/models.yaml`](backend/config/models.yaml)
+
+## Brands
+
+**Settings → Brands**: upload a logo (PNG with transparency works best) and pick a caption style. In the editor's
+**Brand** tab, apply it to a clip, drag the logo where you want it, or save a clip's look as a new brand.
+Mark a brand as default to apply it to every new project.
+
+## Posting (optional)
+
+Each platform needs a free developer app of your own. Paste its credentials in **Settings → Posting accounts**,
+press **Connect**, then use **Post to** in the editor after exporting. The redirect URI to register is shown in
+the app (`http://localhost:8000/v1/social/<platform>/callback`).
+
+| Platform | What you need | Good to know |
+|---|---|---|
+| YouTube Shorts | Google Cloud project with *YouTube Data API v3* and an OAuth client (Web application) | Until Google audits your project, API uploads are forced to **private** |
+| TikTok | TikTok developer app (Desktop) with Login Kit and Content Posting API (`video.upload`) | Clips land as **drafts in your TikTok inbox**; add a sound and post in the app |
+| Instagram Reels | Professional account, long-lived token with `instagram_content_publish`, your IG user ID | Beta: uploaded from your computer with Meta's resumable upload |
+
+Sign-in tokens are stored in `data/social.json` with owner-only permissions.
+
+## Project layout
+
+```
+backend/
+  app/main.py              REST API
+  app/pipeline/            media, asr, hype, analysis, captions, render, download, runner
+  app/keys.py              API keys (Settings page)  ·  brands.py  ·  social.py (posting)
+  config/models.yaml       model IDs and fallback chains
+  tests/                   pytest
+frontend/
+  components/              NewProject, JobView, Editor, Player, Settings, Post
+  lib/                     API client, colour grade, EN/EL strings
+docs/screenshots/          README images
+data/                      your projects (git-ignored)
+```
+
+## Tests
+
+```bash
+cd backend && ../.venv/bin/python -m pytest -q
+cd frontend && npx tsc --noEmit
+```
+
+## Security and responsible use
+
+- The API has no login. It is meant to run on your own computer and listens on `localhost` only; don't expose
+  ports 8000 or 3000 to a network.
+- Only clip videos you own or have permission to use. The app asks you to confirm this for every project.
+  Game footage, music and other people's streams may be covered by copyright and platform rules.
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)

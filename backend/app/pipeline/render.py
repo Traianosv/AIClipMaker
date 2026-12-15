@@ -1,0 +1,450 @@
+"""Reframing to 9:16, preview and final renders, posting kit (PRD section 9)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import zipfile
+from functools import lru_cache
+from pathlib import Path
+from typing import Callable
+
+from ..settings import FFMPEG, FONTS
+from . import captions as cap
+from .media import MediaError, analyse_visual, detect_facecam, grab_frame
+
+OUT_W, OUT_H = 1080, 1920
+
+
+@lru_cache(maxsize=1)
+def _has_videotoolbox() -> bool:
+    try:
+        out = subprocess.run([FFMPEG, "-hide_banner", "-encoders"], capture_output=True).stdout.decode()
+        return "h264_videotoolbox" in out
+    except OSError:
+        return False
+
+
+# ------------------------------------------------------------------ crop path
+
+def crop_path(visual: dict, t0: float, t1: float, src_w: int, src_h: int) -> dict:
+    """Decide layout and build a smooth crop-centre path from the face track.
+
+    Each shot (stretch between camera cuts) is handled on its own: the crop jumps to the shot's main
+    face exactly on the cut, then follows it with a median filter, a dead-band (moves under 4% of the
+    width are ignored) and a speed limit of 8% of the frame width per second.
+    Returns {"mode": "crop"|"fit"|"center", "keys": [(t, cx)]} with cx as a 0-1 fraction of source width.
+    """
+    if src_w / src_h <= 9 / 16 + 0.03:
+        return {"mode": "center", "keys": []}
+    track = visual.get("track") or []
+    if visual.get("face_ratio", 0) < 0.3 or not track:
+        return {"mode": "fit", "keys": []}        # wide shot / screen share: fit + blurred background
+    half = (src_h * 9 / 16) / src_w / 2            # half crop width as a fraction of source width
+    lo, hi = half, 1 - half
+    # camera cuts and speaker changes are both places where the crop jumps instead of panning
+    marks = (visual.get("cuts") or []) + (visual.get("jumps") or [])
+    bounds = [t0] + sorted(c for c in marks if t0 < c < t1) + [t1]
+    keys: list[tuple[float, float]] = []
+    cur = None
+    for a, b in zip(bounds, bounds[1:]):
+        pts = [p for p in track if a - 0.01 <= p["t"] < b - 0.01]
+        xs = [p["cx"] for p in pts]
+        med = [sorted(xs[max(0, k - 2): k + 3])[len(xs[max(0, k - 2): k + 3]) // 2] for k in range(len(xs))]
+        if med:
+            start_x = min(hi, max(lo, med[0]))
+        else:
+            start_x = cur if cur is not None else 0.5
+        if cur is not None and abs(start_x - cur) > 0.002:
+            keys.append((a - 0.001, cur))          # hold until the cut, then jump
+        cur = start_x
+        keys.append((a, cur))
+        prev_t = a
+        for p, target in zip(pts, med):
+            target = min(hi, max(lo, target))
+            if abs(target - cur) > 0.04:
+                step = 0.08 * max(0.0, p["t"] - prev_t)
+                cur += max(-step, min(step, target - cur))
+            keys.append((p["t"], cur))
+            prev_t = p["t"]
+    keys.append((t1, cur if cur is not None else 0.5))
+    keys = [k for i, k in enumerate(keys) if i == 0 or k[0] > keys[i - 1][0]]
+    # drop redundant keys on flat/linear stretches
+    slim = [keys[0]]
+    for k in range(1, len(keys) - 1):
+        if abs(keys[k][1] - slim[-1][1]) > 0.002 or abs(keys[k + 1][1] - keys[k][1]) > 0.002:
+            slim.append(keys[k])
+    slim.append(keys[-1])
+    return {"mode": "crop", "keys": [(round(t, 3), round(x, 4)) for t, x in slim]}
+
+
+def _x_expr(keys: list[tuple[float, float]], src_w: int, crop_w: int) -> str:
+    """Piecewise-linear crop x as a flat sum (no nested ifs): x0 + sum(dx * clip((t-ti)/dt, 0, 1))."""
+    def px(cx: float) -> float:
+        return min(src_w - crop_w, max(0.0, cx * src_w - crop_w / 2))
+    if not keys:
+        return f"{(src_w - crop_w) / 2:.1f}"
+    terms = [f"{px(keys[0][1]):.1f}"]
+    for (ta, xa), (tb, xb) in zip(keys, keys[1:]):
+        dx = px(xb) - px(xa)
+        if abs(dx) < 0.5:
+            continue
+        dt = max(0.001, tb - ta)
+        terms.append(f"{dx:.1f}*clip((t-{ta:.3f})/{dt:.3f},0,1)")
+    return "+".join(terms).replace("+-", "-")
+
+
+def _frame_filters(layout: dict, src_w: int, src_h: int, out_w: int, out_h: int, keys_out: list[tuple[float, float]]) -> str:
+    """Filter chain [in] -> [framed] producing out_w x out_h."""
+    mode = layout["mode"]
+    if mode == "fit":
+        return (f"split[bgs][fgs];[bgs]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},"
+                f"boxblur=24:2,eq=brightness=-0.12[bg];[fgs]scale={out_w}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2")
+    if mode == "center":
+        return f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h}"
+    if mode == "stream":
+        # facecam on top, gameplay below (the standard stream-clip split)
+        cam = layout["cam"]
+        top = int(out_h * STREAM_CAM_FRAC / 2) * 2
+        bot = out_h - top
+        cx, cy, cw, ch = (cam["x"] * src_w, cam["y"] * src_h, cam["w"] * src_w, cam["h"] * src_h)
+        want = out_w / top                       # crop the cam box to the top panel's shape
+        if cw / ch > want:
+            cx, cw = cx + (cw - ch * want) / 2, ch * want
+        else:
+            cy, ch = cy + (ch - cw / want) * 0.35, cw / want
+        gw = min(src_w, src_h * out_w / bot)
+        if layout.get("gx") is None:
+            # keep the webcam out of the gameplay crop: slide the crop away from the cam's side
+            centre = src_w / 2 - gw / 2
+            cam_l, cam_r = cam["x"] * src_w, (cam["x"] + cam["w"]) * src_w
+            if cam_r > centre + gw > cam_l and cam_l > src_w / 2:
+                centre = cam_l - gw
+            elif cam_l < centre < cam_r and cam_r < src_w / 2:
+                centre = cam_r
+            gx = min(src_w - gw, max(0.0, centre))
+        else:
+            gx = min(src_w - gw, max(0.0, layout["gx"] * src_w - gw / 2))
+        e = lambda v: int(v / 2) * 2
+        return (f"split[cams][games];[cams]crop={e(cw)}:{e(ch)}:{e(cx)}:{e(cy)},scale={out_w}:{top}[cam];"
+                f"[games]crop={e(gw)}:{src_h}:{e(gx)}:0,scale={out_w}:{bot}[game];[cam][game]vstack")
+    crop_w = int(src_h * 9 / 16 / 2) * 2
+    return f"crop={crop_w}:{src_h}:x='{_x_expr(keys_out, src_w, crop_w)}':y=0,scale={out_w}:{out_h}"
+
+
+def resolve_layout(clip: dict, source: dict, visual: dict, t0: float, t1: float) -> dict:
+    edits = clip.get("edits") or {}
+    choice = edits.get("layout") or "auto"
+    gaming = edits.get("content") == "gaming"
+    cam = edits.get("facecam") or visual.get("facecam")
+    if cam and (choice == "stream" or (choice == "auto" and gaming)):
+        return {"mode": "stream", "cam": cam, "gx": float(edits["crop_x"]) if edits.get("crop_x") is not None else None, "keys": []}
+    if gaming and choice in ("auto", "stream"):
+        return {"mode": "fit", "keys": []}       # gameplay without a facecam: whole picture over a blurred fill
+    auto = crop_path(visual, t0, t1, source["width"], source["height"])
+    if auto["mode"] == "center":
+        return auto
+    if choice == "fit":
+        return {"mode": "fit", "keys": []}
+    if edits.get("crop_x") is not None:
+        half = (source["height"] * 9 / 16) / source["width"] / 2
+        cx = min(1 - half, max(half, float(edits["crop_x"])))
+        return {"mode": "crop", "keys": [(t0, cx), (t1, cx)]}
+    if choice == "crop" and auto["mode"] == "fit":
+        return {"mode": "crop", "keys": [(t0, 0.5), (t1, 0.5)]}
+    return auto
+
+
+# ------------------------------------------------------------------ colour grade
+
+ADJUST_KEYS = {"brightness": (-100, 100), "contrast": (-100, 100), "saturation": (-100, 100), "warmth": (-100, 100),
+               "tint": (-100, 100), "sharpen": (0, 100), "vignette": (0, 100)}
+
+
+def clean_adjust(d: dict) -> dict:
+    out = {}
+    for k, v in (d or {}).items():
+        if k in ADJUST_KEYS and v is not None:
+            lo, hi = ADJUST_KEYS[k]
+            out[k] = int(round(min(hi, max(lo, float(v)))))
+        elif k == "look" and (v is None or (isinstance(v, str) and len(v) <= 20)):
+            out[k] = v
+    return out
+
+
+def grade_params(adjust: dict | None, polish: bool) -> dict:
+    """Slider values -> per-channel line (slope, intercept) + 3x3 colour matrix.
+
+    Same maths as gradeParams() in frontend/components/Player.tsx (SVG feComponentTransfer + feColorMatrix
+    on 0-1 sRGB values), so the preview matches the export.
+    """
+    a = adjust or {}
+    b, c, s = a.get("brightness", 0) / 100, a.get("contrast", 0) / 100, a.get("saturation", 0) / 100
+    w, ti = a.get("warmth", 0) / 100, a.get("tint", 0) / 100
+    B = 1 + 0.5 * b
+    C = 1 + 0.6 * c
+    S = max(0.0, 1 + s)
+    if polish:
+        C *= 1.05
+        S *= 1.06
+    slope, intercept = B * C, 0.5 * (1 - C)
+    sat = [[0.213 + 0.787 * S, 0.715 - 0.715 * S, 0.072 - 0.072 * S],
+           [0.213 - 0.213 * S, 0.715 + 0.285 * S, 0.072 - 0.072 * S],
+           [0.213 - 0.213 * S, 0.715 - 0.715 * S, 0.072 + 0.928 * S]]
+    gains = [1 + 0.12 * w, 1 - 0.10 * ti, 1 - 0.12 * w]
+    m = [[gains[r] * sat[r][col] for col in range(3)] for r in range(3)]
+    return {"slope": slope, "intercept": intercept, "matrix": m,
+            "sharpen": a.get("sharpen", 0) / 100, "vignette": a.get("vignette", 0) / 100}
+
+
+def grade_filters(adjust: dict | None, polish: bool) -> str | None:
+    p = grade_params(adjust, polish)
+    out = []
+    if abs(p["slope"] - 1) > 1e-3 or abs(p["intercept"]) > 1e-3:
+        e = f"clip(val*{p['slope']:.4f}{p['intercept'] * 255:+.2f},0,255)"
+        out.append(f"lutrgb=r='{e}':g='{e}':b='{e}'")
+    m = p["matrix"]
+    if any(abs(m[r][c] - (1 if r == c else 0)) > 1e-3 for r in range(3) for c in range(3)):
+        names = "rgb"
+        out.append("colorchannelmixer=" + ":".join(f"{names[r]}{names[c]}={m[r][c]:.4f}" for r in range(3) for c in range(3)))
+    if p["vignette"] > 0:
+        out.append(f"vignette=angle={0.15 + 0.85 * p['vignette']:.3f}")
+    if p["sharpen"] > 0:
+        out.append(f"unsharp=5:5:{1.6 * p['sharpen']:.2f}:5:5:0")
+    return ",".join(out) or None
+
+
+def _visual_for(clip: dict, source: dict, t0: float, t1: float) -> dict:
+    """Talking video: shots + faces + active speaker. Gaming: only the facecam box (much cheaper)."""
+    edits = clip.get("edits") or {}
+    if edits.get("content") == "gaming" or edits.get("layout") == "stream":
+        # the box the preview used (so the export matches what the user saw), else detect it now
+        cam = edits.get("facecam") or (clip.get("layout") or {}).get("facecam") or detect_facecam(source["path"], t0, t1)
+        if edits.get("content") == "gaming":
+            return {"facecam": cam, "face_ratio": None, "two_face_ratio": None, "track": [], "cuts": [], "jumps": []}
+        v = analyse_visual(source["path"], t0, t1)
+        return {**v, "facecam": cam}
+    return analyse_visual(source["path"], t0, t1)
+
+
+# ------------------------------------------------------------------ ffmpeg runner
+
+def _run_ffmpeg(args: list[str], cwd: Path, total_s: float, progress: Callable[[float], None]) -> None:
+    cmd = [FFMPEG, "-y", "-v", "error", "-nostdin", "-progress", "pipe:1", *args]
+    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    for line in p.stdout:
+        m = re.match(r"out_time_us=(\d+)", line)
+        if m and total_s > 0:
+            progress(min(0.99, int(m.group(1)) / 1e6 / total_s))
+    err = p.stderr.read()
+    if p.wait() != 0:
+        raise MediaError("ffmpeg render failed: " + err[-1500:])
+
+
+STREAM_CAM_FRAC = 0.38      # share of the 9:16 frame the facecam gets in the stream layout
+RESOLUTIONS = {720: (720, 1280, 6), 1080: (1080, 1920, 11), 1440: (1440, 2560, 20), 2160: (2160, 3840, 40)}  # w, h, Mbps
+AUDIO_KBPS = (128, 192, 256, 320)
+CONTAINERS = ("mp4", "mov")
+
+
+def _venc(preview: bool, mbps: int = 11) -> list[str]:
+    if preview:
+        return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-g", "15", "-pix_fmt", "yuv420p"]
+    if _has_videotoolbox():
+        return ["-c:v", "h264_videotoolbox", "-b:v", f"{mbps}M", "-maxrate", f"{int(mbps * 1.1) + 1}M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "medium", "-crf", "17", "-maxrate", f"{int(mbps * 1.1) + 1}M", "-bufsize", f"{mbps * 2}M",
+            "-profile:v", "high", "-pix_fmt", "yuv420p"]
+
+
+# ------------------------------------------------------------------ preview (540p, clean)
+
+def render_preview(source: dict, clip: dict, out_dir: Path, progress: Callable[[float], None] = lambda p: None) -> dict:
+    """Reframed 540x960 preview without captions or cuts, padded so the editor can trim without re-rendering.
+    The web player overlays captions and skips cut segments live."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pad = 10.0   # room to adjust the cut in the editor without re-rendering
+    t0 = max(0.0, clip["start"] - pad)
+    t1 = min(source["duration_s"], clip["end"] + pad)
+    visual = _visual_for(clip, source, t0, t1)
+    (out_dir / "visual.json").write_text(json.dumps({"t0": t0, "t1": t1, **visual}))
+    layout = resolve_layout(clip, source, visual, t0, t1)
+    keys = [(round(t - t0, 3), x) for t, x in layout["keys"]]
+    vf = _frame_filters(layout, source["width"], source["height"], 540, 960, keys)
+    fps = 30
+    _run_ffmpeg(["-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", source["path"],
+                 "-filter_complex", f"[0:v]fps={fps},{vf},format=yuv420p[v]", "-map", "[v]", "-map", "0:a:0?",
+                 *_venc(True), "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", "preview.mp4"],
+                out_dir, t1 - t0, progress)
+    grab_frame(out_dir / "preview.mp4", min(clip["start"] - t0 + 1.0, t1 - t0 - 0.1), out_dir / "thumb.jpg")
+    return {"preview_start": t0, "preview_end": t1, "layout": {"mode": layout["mode"], "face_ratio": visual.get("face_ratio"),
+                                                              "two_face_ratio": visual.get("two_face_ratio"),
+                                                              "facecam": visual.get("facecam")}}
+
+
+# ------------------------------------------------------------------ final render
+
+def clip_caption_data(clip: dict, words: list[dict], duration: float) -> dict:
+    """Timeline + caption chunks for a clip (shared by the editor preview and the final render)."""
+    edits = clip.get("edits") or {}
+    meta = clip.get("meta") or {}
+    kept, tl = cap.build_timeline(words, clip["start"], clip["end"], edits, duration)
+    style = clip.get("caption_style") or "bold_pop"
+    if edits.get("translated"):
+        phrases = [p for p in edits["translated"] if p["end"] > clip["start"] - 0.05 and p["start"] < clip["end"] + 0.05]
+        chunks = cap.translated_chunks(phrases, style, edits)
+        srt_chunks = cap.translated_chunks(phrases, "minimal")
+    else:
+        chunks = cap.chunk_words(kept, edits, style, meta.get("keywords"), tl)
+        srt_chunks = cap.phrase_chunks(kept, edits, tl)
+    if not cap.toggles_of(edits)["captions"]:
+        chunks = []          # burned-in captions off; the SRT sidecar is still written
+    return {"kept": kept, "timeline": tl, "chunks": chunks, "srt_chunks": srt_chunks}
+
+
+def _punch_ins(chunks: list[dict], tl: cap.Timeline) -> list[tuple[float, float]]:
+    """105-115% zoom on emphasised words, max one per 4 s, not during the hook headline."""
+    out: list[tuple[float, float]] = []
+    for c in chunks:
+        if not any(w["key"] for w in c["words"]):
+            continue
+        a = tl.map(c["start"])
+        b = min(tl.map(c["end"]) + 0.25, a + 1.6)
+        if a < 3.0 or b - a < 0.4 or (out and a - out[-1][0] < 4.0):
+            continue
+        out.append((round(a, 3), round(b, 3)))
+    return out
+
+
+def logo_overlay(logo: dict | None, out_w: int, out_h: int) -> tuple[str, str, str] | None:
+    """(logo file, filter for the logo input, overlay filter) for a brand logo, or None.
+    logo = {brand, x, y, scale, opacity}: centre position and width as fractions of the output frame."""
+    from .. import brands
+    if not logo or not logo.get("brand"):
+        return None
+    path = brands.logo_path(str(logo["brand"]))
+    if not path.exists():
+        return None
+    lg = brands.clean_logo(logo)
+    w = max(8, int(out_w * lg["scale"]) // 2 * 2)
+    prep = f"scale={w}:-2,format=rgba,colorchannelmixer=aa={lg['opacity']:.2f}"
+    ov = (f"overlay=x='min(max(0,{lg['x']:.4f}*W-w/2),W-w)':y='min(max(0,{lg['y']:.4f}*H-h/2),H-h)'"
+          ":shortest=1:format=auto")
+    return str(path), prep, ov
+
+
+def render_final(source: dict, clip: dict, words: list[dict], out_dir: Path,
+                 progress: Callable[[float], None] = lambda p: None, opts: dict | None = None) -> dict:
+    opts = opts or {}
+    OUT_W, OUT_H, mbps = RESOLUTIONS.get(int(opts.get("height") or 1080), RESOLUTIONS[1080])
+    audio_kbps = int(opts.get("audio_kbps") or 192)
+    audio_kbps = audio_kbps if audio_kbps in AUDIO_KBPS else 192
+    ext = opts.get("container") if opts.get("container") in CONTAINERS else "mp4"
+    out_name = f"clip.{ext}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    edits = clip.get("edits") or {}
+    meta = clip.get("meta") or {}
+    tog = cap.toggles_of(edits)
+    data = clip_caption_data(clip, words, source["duration_s"])
+    tl: cap.Timeline = data["timeline"]
+    if tl.duration < 1.0:
+        raise MediaError("Nothing left to render: every word in this clip is cut.")
+    hook = (edits.get("hook_text") if edits.get("hook_text") is not None else meta.get("on_screen_hook_text")) if tog["hook_text"] else None
+    style = clip.get("caption_style") or "bold_pop"
+    (out_dir / "captions.ass").write_text(cap.build_ass(data["chunks"], tl, style, hook, edits), encoding="utf-8")
+    (out_dir / "captions.srt").write_text(cap.build_srt(data["srt_chunks"], tl), encoding="utf-8")
+
+    seg0, seg1 = tl.segments[0][0], tl.segments[-1][1]
+    in_start = max(0.0, seg0 - 0.5)
+    visual = _visual_for(clip, source, seg0, seg1)
+    layout = resolve_layout(clip, source, visual, seg0, seg1)
+    keys_out = [(round(tl.map(t), 3), x) for t, x in layout["keys"]]
+    dedup: list[tuple[float, float]] = []
+    for t, x in keys_out:      # keys inside a cut collapse onto one output time
+        if dedup and t - dedup[-1][0] < 0.0005:
+            if abs(x - dedup[-1][1]) > 0.002:      # keep the held position, then jump 1 ms later
+                dedup.append((dedup[-1][0] + 0.001, x))
+            continue
+        dedup.append((t, x))
+    fps = 60 if source.get("fps", 30) >= 50 else 30
+
+    n = len(tl.segments)
+    g = [f"[0:v]fps={fps},split={n}" + "".join(f"[vs{k}]" for k in range(n)),
+         f"[0:a]aresample=48000,asplit={n}" + "".join(f"[as{k}]" for k in range(n))]
+    for k, (a, b) in enumerate(tl.segments):
+        g.append(f"[vs{k}]trim=start={a - in_start:.3f}:end={b - in_start:.3f},setpts=PTS-STARTPTS[v{k}]")
+        g.append(f"[as{k}]atrim=start={a - in_start:.3f}:end={b - in_start:.3f},asetpts=PTS-STARTPTS[a{k}]")
+    g.append("".join(f"[v{k}][a{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
+
+    chain = [_frame_filters(layout, source["width"], source["height"], OUT_W, OUT_H, dedup)]
+    grade = grade_filters(edits.get("adjust"), tog["color"])
+    if grade:
+        chain.append(grade)
+    zooms = _punch_ins(data["chunks"], tl) if tog["punch_in"] else []
+    if zooms:
+        z = "1+0.1*(" + "+".join(f"between(in_time,{a},{b})" for a, b in zooms) + ")"
+        chain.append(f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={OUT_W}x{OUT_H}:fps={fps}")
+    if data["chunks"] or hook:
+        ass = "ass=captions.ass"
+        if FONTS.exists() and any(FONTS.glob("*.[to]tf")):
+            link = out_dir / "fonts"
+            if not link.exists():
+                os.symlink(FONTS, link)
+            ass += ":fontsdir=fonts"
+        chain.append(ass)
+    g.append("[vc]" + ",".join(chain) + "[vf]")
+    last = "[vf]"
+    logo_in: list[str] = []
+    logo = logo_overlay(edits.get("logo"), OUT_W, OUT_H)
+    if logo:
+        logo_in = ["-loop", "1", "-framerate", str(fps), "-i", logo[0]]
+        g.append(f"[1:v]{logo[1]}[lg]")
+        g.append(f"{last}[lg]{logo[2]}[vl]")
+        last = "[vl]"
+    if tog["progress_bar"]:
+        g.append(f"color=c=0xFFE600:s={OUT_W}x{max(6, OUT_H // 192)}:r={fps}:d={tl.duration + 1:.2f}[bar]")
+        g.append(f"{last}[bar]overlay=x='-W+W*t/{tl.duration:.3f}':y=0:shortest=1[vp]")
+        last = "[vp]"
+    g.append(f"{last}format=yuv420p[v]")
+    # light noise reduction, then -14 LUFS integrated with a -1 dBTP limiter
+    g.append("[ac]afftdn=nr=6:nf=-45,loudnorm=I=-14:TP=-1:LRA=11,aresample=48000[a]")
+
+    (out_dir / "graph.txt").write_text(";\n".join(g))
+    _run_ffmpeg(["-ss", f"{in_start:.3f}", "-t", f"{seg1 - in_start + 0.5:.3f}", "-i", source["path"], *logo_in,
+                 "-filter_complex", ";".join(g), "-map", "[v]", "-map", "[a]", "-r", str(fps), *_venc(False, mbps),
+                 "-c:a", "aac", "-b:a", f"{audio_kbps}k", "-ar", "48000", "-ac", "2", "-t", f"{tl.duration:.3f}",
+                 "-movflags", "+faststart", out_name], out_dir, tl.duration, progress)
+
+    grab_frame(out_dir / out_name, min(1.2, tl.duration / 2), out_dir / "cover.jpg", width=1080)
+    title = meta.get("title") or "clip"
+    tags = " ".join(meta.get("hashtags") or [])
+    hook_line = meta.get("hook_line") or ""
+    post = (
+        "=== YouTube Shorts ===\n"
+        f"Title: {title[:95]}\nDescription: {hook_line}\n{tags} #Shorts\n\n"
+        "=== TikTok ===\n"
+        f"{hook_line or title} {tags}\n\n"
+        "=== Instagram Reels ===\n"
+        f"{title}\n.\n{hook_line}\n.\n{tags}\n"
+    )
+    (out_dir / "post.txt").write_text(post, encoding="utf-8")
+    metadata = {"title": title, "hook_line": hook_line, "on_screen_hook_text": hook, "hashtags": meta.get("hashtags") or [],
+                "caption_language": clip.get("caption_lang"), "duration_s": round(tl.duration, 2),
+                "source_start": clip["start"], "source_end": clip["end"], "score": meta.get("total"),
+                "scores": meta.get("scores"), "why": meta.get("why"), "layout": layout["mode"],
+                "format": {"width": OUT_W, "height": OUT_H, "fps": fps, "container": ext, "video": "H.264 High yuv420p",
+                           "audio": f"AAC 48 kHz stereo {audio_kbps}k, -14 LUFS"}}
+    (out_dir / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    slug = re.sub(r"[^\w\-]+", "_", title, flags=re.UNICODE).strip("_")[:50] or "clip"
+    kit = out_dir / f"{slug}_posting_kit.zip"
+    with zipfile.ZipFile(kit, "w", zipfile.ZIP_STORED) as z:
+        for name in (out_name, "captions.srt", "captions.ass", "cover.jpg", "post.txt", "metadata.json"):
+            z.write(out_dir / name, f"{slug}/{name if name != out_name else slug + '.' + ext}")
+    return {"path": str(out_dir / out_name), "kit_path": str(kit), "duration_s": round(tl.duration, 2),
+            "size_bytes": (out_dir / out_name).stat().st_size, "slug": slug, "ext": ext,
+            "has_captions": bool(data["srt_chunks"])}
+
+
+def cleanup(path: Path) -> None:
+    shutil.rmtree(path, ignore_errors=True)

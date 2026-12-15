@@ -1,0 +1,63 @@
+# Every model ID lives here, never in code (PRD section 15).
+# Each role has a fallback chain, tried in order. Free lists rotate monthly:
+# run `python -m app.check_models` weekly to see if an ID disappeared.
+
+roles:
+  # Cheap pre-filter: scores hook + clarity for all candidates in one call.
+  # "gemini:<id>" entries go to Google AI Studio (GEMINI_API_KEY): seconds instead of minutes.
+  # A busy Gemini model (503) is skipped at once; the free OpenRouter models stay as backup.
+  prefilter:
+    provider: openrouter
+    gemini_reasoning: low      # simple screening: little thinking needed, much faster
+    models:
+      - gemini:gemini-3-flash-preview
+      - gemini:gemini-3.8-flash
+      - gemini:gemini-3.1-flash-lite
+      - nvidia/nemotron-3.5-lightning:free
+      - nvidia/nemotron-3-ultra-550b-a55b:free
+      - openrouter/free
+
+  # Director pass: 8-criterion rubric, strict JSON, all finalists in one request.
+  director:
+    provider: openrouter
+    models:
+      - gemini:gemini-3-flash-preview
+      - gemini:gemini-3.8-flash
+      - nvidia/nemotron-3-ultra-550b-a55b:free
+      - nvidia/nemotron-3.5-super-vl:free
+      - google/gemma-4-31b-it:free
+
+  # Greek/English writing: caption translation EN <-> EL.
+  writer:
+    provider: openrouter
+    models:
+      - gemini:gemini-3-flash-preview
+      - gemini:gemini-3.8-flash
+      - google/gemma-4-31b-it:free
+      - nvidia/nemotron-3-ultra-550b-a55b:free
+      - openrouter/free
+
+  # Mode B: watch a public YouTube video by URL (needs GEMINI_API_KEY).
+  video:
+    provider: gemini
+    models:
+      - gemini-3.8-flash
+      - gemini-3-flash-preview
+      - gemini-3.6-flash
+      - gemini-3.5-flash
+      - gemini-flash-latest
+      - gemini-3.1-flash-lite
+
+# Used for every LLM role when a job has the "private" switch on.
+private:
+  provider: ollama
+  base_url: http://localhost:11434/v1
+  models:
+    - gemma4:26b
+
+asr:
+  # Order: groq (if GROQ_API_KEY set and job is not private) -> local.
+  groq_model: whisper-large-v3
+  # Apple Silicon (mlx-whisper) repo, and faster-whisper model name for other machines.
+  mlx_model: mlx-community/whisper-large-v3-mlx
+  faster_whisper_model: large-v3
