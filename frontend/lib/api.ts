@@ -13,7 +13,7 @@ export type Style = {
 export type Logo = { brand: string; x: number; y: number; scale: number; opacity: number; v?: number };
 export type Brand = { id: string; name: string; caption_style: string; cap: Partial<Style>; adjust: Adjust;
   logo: Omit<Logo, "brand">; has_logo: boolean; logo_v: number };
-export type KeyInfo = { name: string; group: string; label: string; url: string; need: string; help: string; set: boolean; hint: string };
+export type KeyInfo = { name: string; group: string; label: string; url: string; need: string; help: string; set: boolean; hint: string; choices?: string[]; value?: string };
 export type SocialStatus = Record<"youtube" | "tiktok" | "instagram", { configured: boolean; connected: boolean; account: string | null; redirect_uri: string | null }>;
 export type Post = { id: string; render_id: string; clip_id: string; platform: string; status: string; progress: number; url: string | null; error: string | null };
 export type Adjust = Partial<Record<"brightness" | "contrast" | "saturation" | "warmth" | "tint" | "sharpen" | "vignette", number>> & { look?: string | null };

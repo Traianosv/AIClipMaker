@@ -56,7 +56,11 @@ private:
     - gemma4:26b
 
 asr:
-  # Order: groq (if GROQ_API_KEY set and job is not private) -> local.
+  # Engine is picked on the Settings page (ASR_ENGINE): auto | cohere-nano | cohere | whisper | groq.
+  # auto = Cohere Transcribe 2 when its packages are installed, else Groq (if key set, job not private), else Whisper.
+  cohere_model: CohereLabs/cohere-transcribe-2.0            # 2B, most accurate, 4.3 GB download
+  cohere_nano_model: CohereLabs/cohere-transcribe-2.0-nano  # 450M, nearly as accurate, 0.9 GB download
+  cohere_default: CohereLabs/cohere-transcribe-2.0-nano     # what "auto" uses
   groq_model: whisper-large-v3
   # Apple Silicon (mlx-whisper) repo, and faster-whisper model name for other machines.
   mlx_model: mlx-community/whisper-large-v3-mlx

@@ -7,7 +7,11 @@ numpy>=1.26
 opencv-python-headless>=4.9,<5
 python-dotenv>=1.0
 pytest>=8
-# Local Whisper on Apple Silicon (fast). On other machines install faster-whisper instead.
+# Cohere Transcribe 2 (default transcription engine): runs locally via PyTorch (Apple GPU / CUDA / CPU)
+transformers>=5.27.0
+torch>=2.11
+torchaudio>=2.11      # word timestamps (forced alignment)
+# Local Whisper (fallback) on Apple Silicon (fast). On other machines install faster-whisper instead.
 mlx-whisper>=0.4; sys_platform == "darwin" and platform_machine == "arm64"
 faster-whisper>=1.0; sys_platform != "darwin" or platform_machine != "arm64"
 yt-dlp[default]>=2026.10.26   # YouTube links: download the video (needs Node.js for YouTube)

@@ -23,7 +23,11 @@ KEYS: list[dict] = [
     {"name": "OPENROUTER_API_KEY", "group": "ai", "label": "OpenRouter", "url": "https://openrouter.ai/settings/keys",
      "need": "recommended", "help": "Free models. Backup when Gemini is busy; translation."},
     {"name": "GROQ_API_KEY", "group": "ai", "label": "Groq", "url": "https://console.groq.com/keys",
-     "need": "optional", "help": "Free tier. Cloud transcription, much faster than local Whisper."},
+     "need": "optional", "help": "Free tier. Cloud transcription (Whisper). Optional: local Cohere Transcribe is more accurate."},
+    {"name": "ASR_ENGINE", "group": "asr", "label": "Transcription engine", "url": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
+     "need": "optional", "choices": ["auto", "cohere-nano", "cohere", "whisper", "groq"],
+     "help": "Auto uses Cohere Transcribe 2 Nano on this computer: more accurate than Whisper and far faster. "
+             "The first run downloads the model (0.9 GB, or 4.3 GB for the full model)."},
     {"name": "YOUTUBE_CLIENT_ID", "group": "youtube", "label": "Google OAuth client ID",
      "url": "https://console.cloud.google.com/apis/credentials", "need": "optional",
      "help": "Enable “YouTube Data API v3”, create an OAuth client (Web application) with the redirect URI below."},
@@ -51,6 +55,9 @@ def status() -> list[dict]:
     out = []
     for k in KEYS:
         v = get(k["name"])
+        if k.get("choices"):      # a plain setting, not a secret: the value itself is shown
+            out.append({**k, "set": bool(v), "hint": "", "value": v if v in k["choices"] else k["choices"][0]})
+            continue
         out.append({**k, "set": bool(v), "hint": ("…" + v[-4:]) if len(v) >= 12 else ("set" if v else "")})
     return out
 
@@ -60,6 +67,9 @@ def save(values: dict[str, str | None]) -> None:
     for name, v in values.items():
         if name not in NAMES:
             raise ValueError(f"Unknown key: {name}")
+        choices = next((k.get("choices") for k in KEYS if k["name"] == name), None)
+        if v and choices and v.strip() not in choices:
+            raise ValueError(f"{name}: must be one of {', '.join(choices)}.")
         if v and not _VALUE.match(v.strip()):
             raise ValueError(f"{name}: keys are a single line without spaces.")
     with _lock:

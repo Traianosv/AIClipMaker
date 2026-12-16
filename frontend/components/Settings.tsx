@@ -57,8 +57,29 @@ function KeyRow({ k, onSaved }: { k: KeyInfo; onSaved: (list: KeyInfo[]) => void
   );
 }
 
+/** A plain setting with a few choices (not a secret), e.g. the transcription engine. */
+function ChoiceRow({ k, onSaved }: { k: KeyInfo; onSaved: (list: KeyInfo[]) => void }) {
+  const t = useT();
+  const [err, setErr] = useState("");
+  const labels: Record<string, TKey> = { auto: "asrAuto", "cohere-nano": "asrNano", cohere: "asrCohere", whisper: "asrWhisper", groq: "asrGroq" };
+  const pick = async (v: string) => {
+    setErr("");
+    try { onSaved(await api<KeyInfo[]>("/v1/keys", { method: "PUT", json: { values: { [k.name]: v === "auto" ? null : v } } })); }
+    catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <div className="space-y-2 rounded-xl border border-line bg-bg p-3">
+      <Seg label={k.label} value={k.value || "auto"} onChange={pick}
+        options={(k.choices || []).map((c) => [c, labels[c] ? t(labels[c]) : c] as [string, string])} />
+      <p className="text-xs text-mute">{t("asrHelp")} <a className="text-accent underline" href={k.url} target="_blank" rel="noreferrer">Hugging Face ↗</a></p>
+      {err && <p className="text-xs text-bad">{err}</p>}
+    </div>
+  );
+}
+
 function Keys({ keys, setKeys, groups }: { keys: KeyInfo[]; setKeys: (k: KeyInfo[]) => void; groups: string[] }) {
-  return <div className="space-y-3">{keys.filter((k) => groups.includes(k.group)).map((k) => <KeyRow key={k.name} k={k} onSaved={setKeys} />)}</div>;
+  return <div className="space-y-3">{keys.filter((k) => groups.includes(k.group)).map((k) => k.choices
+    ? <ChoiceRow key={k.name} k={k} onSaved={setKeys} /> : <KeyRow key={k.name} k={k} onSaved={setKeys} />)}</div>;
 }
 
 function BrandCard({ b, isDefault, onChange }: { b: Brand; isDefault: boolean; onChange: () => void }) {
@@ -210,6 +231,8 @@ export default function Settings() {
             {noAi && <p className="rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-warn">{t("noAiKeys")}</p>}
             <h2 className="label">{t("keysAi")}</h2>
             <Keys keys={keys} setKeys={setKeys} groups={["ai"]} />
+            <h2 className="label">{t("keysAsr")}</h2>
+            <Keys keys={keys} setKeys={setKeys} groups={["asr"]} />
           </div>
         )}
         {tab === "brands" && <Brands />}

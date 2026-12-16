@@ -29,7 +29,8 @@ AI model you choose (or nothing at all in **Private** mode).
 ## Features
 
 **Finding the best moments**
-- Transcribes with Whisper large-v3 (local on Apple Silicon via MLX, or Groq in the cloud)
+- Transcribes locally with [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (open weights):
+  more accurate than Whisper, especially in Greek, and many times faster on a Mac. Whisper (local) and Groq (cloud) remain as options
 - An AI "director" scores every candidate on hook, clarity, payoff, emotion, pacing, value, loop and visual
   (weighted 0–100), explains *why*, flags risks, and re-cuts the start and end on word boundaries
 - **Gaming / stream mode**: a "hype" curve from loudness spikes, on-screen action, live-chat bursts and shouted
@@ -85,17 +86,33 @@ Then open **Settings → API keys** and paste at least one key:
 |---|---|---|
 | Google Gemini (free, recommended) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Scoring and ranking moments |
 | OpenRouter (free models) | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) | Backup scoring, translation |
-| Groq (optional, free tier) | [console.groq.com/keys](https://console.groq.com/keys) | Much faster cloud transcription |
+| Groq (optional, free tier) | [console.groq.com/keys](https://console.groq.com/keys) | Cloud transcription with Whisper (optional) |
 
 Keys are written to `.env` in the project folder (git-ignored, owner-only permissions) and take effect immediately.
 The app never sends a stored key back to the browser. You can also copy `.env.example` to `.env` and edit it.
 
-> The first transcription downloads the local Whisper model (about 3 GB). Later runs are fast.
+> The first transcription downloads the speech model (0.9 GB for Cohere Transcribe 2 Nano, the default). Later runs start in seconds.
+> Pick another engine in **Settings → API keys → Transcription**.
+
+## Transcription engines
+
+Pick one in **Settings → API keys → Transcription**. Measured on an Apple M4 MacBook Air (16 GB):
+
+| Engine | 9-min English file | Speed | Greek errors (FLEURS)¹ | English errors (Open ASR)¹ | Download |
+|---|---|---|---|---|---|
+| **Cohere Transcribe 2 Nano** (default) | **7 s** | ~80× real time | 7.4% | 5.8% | 0.9 GB |
+| Cohere Transcribe 2 | 21 s | ~27× real time | **4.1%** | **5.0%** | 4.3 GB |
+| Whisper large-v3 (local, MLX) | 192 s | ~3× real time | 11.1% | 8.2% | 3 GB |
+| Groq (cloud Whisper) | depends on upload | | 11.1% | 8.2% | none |
+
+¹ Word error rates published on the [Cohere Transcribe 2 model card](https://huggingface.co/CohereLabs/cohere-transcribe-2.0); lower is better.
+All local engines give word-level timestamps for captions. **Making Greek content? Choose Cohere Transcribe 2**: it gets
+homophones like «ναι» / «νε» right where Nano sometimes doesn't.
 
 ## How it works
 
 ```
-video ─► probe + audio ─► transcribe (Whisper) ─► candidate windows ─► AI pre-filter ─► AI director scoring
+video ─► probe + audio ─► transcribe (Cohere) ──► candidate windows ─► AI pre-filter ─► AI director scoring
                                     │                                                         │
               gaming: hype curve (loudness, motion, chat, reactions)              re-cut on word boundaries
                                                                                               │

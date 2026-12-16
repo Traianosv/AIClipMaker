@@ -41,7 +41,11 @@ def stage_order(source: dict, opts: dict) -> list[str]:
         return MOMENT_STAGES
     base = GAMING_STAGES if opts.get("content") == "gaming" else STAGES
     return (["download"] if source.get("youtube_url") else []) + base
-TRANSCRIBE_X = 0.75     # local Whisper large-v3 on this Mac: ~0.7 s per second of audio (used for the progress estimate)
+def transcribe_x() -> float:
+    """Seconds of work per second of audio for the chosen engine (only used for the progress estimate)."""
+    return asr.seconds_per_second()
+
+
 MOMENT_STAGES = ["probe", "previews", "audio", "transcribe"]
 # gameplay: silence is action, so never cut it; no zoom punch-ins on gameplay
 GAMING_TOGGLES = {"silence_trim": False, "filler_trim": False, "punch_in": False}
@@ -229,7 +233,7 @@ class JobRun:
 
         lang_opt = o.get("language") or "auto"
         tr = self.stage("transcribe", lambda p: asr.transcribe(wav, info["duration_s"], lang_opt, private, p),
-                        sdir / f"transcript_{lang_opt}.json", expect=TRANSCRIBE_X * info["duration_s"])
+                        sdir / f"transcript_{lang_opt}.json", expect=transcribe_x() * info["duration_s"])
         words, lang = tr["words"], tr["language"]
         db.update("sources", source["id"], language=lang)
         self.stages["transcribe"]["engine"] = tr["engine"]
@@ -326,7 +330,7 @@ class JobRun:
                     ranges.append((a, b))
         tname = f"transcript_{lang_opt}" + ("_windows" if ranges else "") + ".json"
         tr = self.stage("transcribe", lambda p: asr.transcribe(wav, dur, lang_opt, private, p, ranges=ranges, allow_silent=True),
-                        sdir / tname, expect=TRANSCRIBE_X * (sum(b - a for a, b in ranges) if ranges else dur))
+                        sdir / tname, expect=transcribe_x() * (sum(b - a for a, b in ranges) if ranges else dur))
         words, lang = tr["words"], tr["language"]
         db.update("sources", source["id"], language=lang)
         self.stages["transcribe"]["engine"] = tr["engine"] + (f" · {len(ranges)} windows" if ranges else "")
@@ -513,7 +517,7 @@ class JobRun:
             self.stage("audio", lambda p: (wav.exists() or media.extract_audio(source["path"], wav)) and None)
             lang_opt = o.get("language") or "auto"
             tr = self.stage("transcribe", lambda p: asr.transcribe(wav, info["duration_s"], lang_opt, bool(o.get("private")), p),
-                            sdir / f"transcript_{lang_opt}.json", expect=TRANSCRIBE_X * info["duration_s"])
+                            sdir / f"transcript_{lang_opt}.json", expect=transcribe_x() * info["duration_s"])
             self.stages["transcribe"]["engine"] = tr["engine"]
             db.update("sources", source["id"], language=tr["language"])
             for clip in clips:

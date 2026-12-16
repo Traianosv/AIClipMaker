@@ -206,7 +206,7 @@ def _job_view(job: dict) -> dict:
     job["stage_list"] = [{"name": s, **(stages.get(s) or {"status": "pending", "progress": 0})} for s in order]
     # Overall progress: each stage weighted by how long it usually takes (finished stages by how long they took).
     dur = src.get("duration_s") or 600
-    typical = {"probe": 1, "audio": 3, "transcribe": runner.TRANSCRIBE_X * dur, "features": 2, "candidates": 1,
+    typical = {"probe": 1, "audio": 3, "transcribe": runner.transcribe_x() * dur, "features": 2, "candidates": 1,
                "prefilter": 25, "director": 75, "rank": 1, "previews": 30, "download": 0.1 * dur,
                "hype": max(10, dur / 120)}
     total = done = 0.0
