@@ -5,6 +5,7 @@ import { useFonts } from "@/lib/fonts";
 import { useT } from "@/lib/i18n";
 import { go } from "../App";
 import { ExportButton } from "../JobView";
+import { LayoutPanel, SourceView } from "./LayoutEditor";
 import { Inspector, LibTab, Library } from "./Panels";
 import Stage, { Sel } from "./Stage";
 import Timeline, { LABEL } from "./Timeline";
@@ -29,6 +30,7 @@ export default function Studio({ id }: { id: string }) {
   const [pps, setPps] = useState(60);
   const [snap, setSnap] = useState(true);
   const [lib, setLib] = useState<LibTab>("text");
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [peaks, setPeaks] = useState<{ main: Peaks | null; sounds: Record<string, Peaks> }>({ main: null, sounds: {} });
   const [past, setPast] = useState<Doc[]>([]);
@@ -288,11 +290,19 @@ export default function Studio({ id }: { id: string }) {
       {/* library · preview · inspector */}
       <div className="flex min-h-0 flex-1">
         <aside className="hidden w-64 shrink-0 border-r border-line bg-panel lg:block" aria-label={t("stLibrary")}>
-          <Library tab={lib} setTab={setLib} assets={assets} reloadAssets={loadAssets} onText={addText} onImage={addImage} onSound={addSound} />
+          <Library tab={lib} setTab={setLib} assets={assets} reloadAssets={loadAssets} onText={addText} onImage={addImage} onSound={addSound}
+            layout={<LayoutPanel clip={clip} frame={doc.frame} onChange={(f, commit, key) => change((d) => ({ ...d, frame: f }), commit, key)} />} />
         </aside>
-        <main className="flex min-w-0 flex-1 flex-col items-center justify-center p-3">
-          <div className="min-h-0 w-full flex-1">
+        <main className={`flex min-w-0 flex-1 items-center justify-center gap-4 p-3 ${lib === "layout" && doc.frame ? "flex-row" : "flex-col"}`}>
+          {lib === "layout" && doc.frame && (
+            <div className="h-full min-w-0 flex-[2]">
+              <SourceView video={video} frame={doc.frame} sw={clip.source.width} sh={clip.source.height}
+                onChange={(f, commit) => change((d) => ({ ...d, frame: f }), commit)} />
+            </div>
+          )}
+          <div className={`min-h-0 ${lib === "layout" && doc.frame ? "h-full flex-1" : "w-full flex-1"}`}>
             <Stage clip={clip} doc={doc} T={T} setT={setT} playing={playing} setPlaying={setPlaying} sel={sel} onSelect={setSel} assets={assets}
+              onVideo={setVideo} onPip={(pip, commit) => change((d) => (d.frame ? { ...d, frame: { ...d.frame, pip } } : d), commit)}
               onLayer={(lid, p, commit) => change((d) => ({ ...d, layers: d.layers.map((l) => (l.id === lid ? ({ ...l, ...p } as typeof l) : l)) }), commit)}
               onEditText={(lid) => { setSel({ kind: "layer", id: lid }); setTimeout(() => (document.getElementById("studio-text") as HTMLTextAreaElement | null)?.select(), 30); }} />
           </div>

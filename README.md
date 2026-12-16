@@ -59,6 +59,9 @@ Everything runs locally; only short text prompts go to the AI model you choose (
   alignment, rotation and opacity, dragged and resized right on the video
 - **Images and stickers** (PNG, JPG, WebP, GIF) and **music or sound effects** with volume and fade in/out
 - **Your own fonts**: upload TTF / OTF and use them everywhere, in the preview and burned into the export
+- **Stream layouts by hand**: when the webcam is guessed wrong, pick a template (cam on top, cam below, picture in
+  picture, gameplay only, cam only) and drag the Facecam and Gameplay boxes on the original picture. The facecam gets
+  its own timeline row, so it can show for only part of the clip
 - What you see is what you export: the same FFmpeg renderer draws the final video
 
 **✏️ Quick edit**
@@ -84,7 +87,7 @@ Click **Edit** on any clip to open the Studio.
 
 | Where | What you can do |
 |---|---|
-| **Library** (left) | Add text from presets, upload images, music and fonts (or drag files onto the window) |
+| **Library** (left) | Add text from presets, upload images, music and fonts (or drag files onto the window); **Layout** reframes streams |
 | **Preview** (middle) | Drag layers to move them, drag the corner to resize, the dot to rotate; centre guides snap |
 | **Inspector** (right) | Every setting of the selected text, image, sound, video piece or caption track |
 | **Timeline** (bottom) | Drag blocks to move them in time, drag edges to trim, drag video pieces to reorder |

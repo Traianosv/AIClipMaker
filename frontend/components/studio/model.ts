@@ -1,11 +1,11 @@
-import { Clip, ImageLayer, Layer, Piece, Sound, StudioDoc, TextLayer } from "@/lib/api";
+import { Clip, Frame, ImageLayer, Layer, Piece, Sound, StudioDoc, TextLayer } from "@/lib/api";
 
 export const uid = () => Math.random().toString(36).slice(2, 12);
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 export const FPS = 30;
 
 /** The document as the Studio edits it: the main track is always explicit here (auto pieces filled in). */
-export type Doc = { pieces: Piece[]; auto: boolean; volume: number; layers: Layer[]; audio: Sound[] };
+export type Doc = { pieces: Piece[]; auto: boolean; volume: number; layers: Layer[]; audio: Sound[]; frame: Frame | null };
 
 export function fromClip(clip: Clip): Doc {
   const s = clip.studio;
@@ -13,6 +13,7 @@ export function fromClip(clip: Clip): Doc {
   return {
     pieces: auto ? clip.segments.map(([a, b]) => ({ id: uid(), a, b, speed: 1 })) : s!.pieces!.map((p) => ({ ...p })),
     auto, volume: s?.volume ?? 1, layers: (s?.layers ?? []).map((l) => ({ ...l })), audio: (s?.audio ?? []).map((a) => ({ ...a })),
+    frame: s?.frame ? { ...s.frame } : null,
   };
 }
 
@@ -20,7 +21,7 @@ export function fromClip(clip: Clip): Doc {
 export function toServer(d: Doc): StudioDoc {
   return {
     pieces: d.auto ? null : d.pieces, volume: d.volume,
-    layers: [...d.layers].sort((a, b) => a.track - b.track), audio: d.audio,
+    layers: [...d.layers].sort((a, b) => a.track - b.track), audio: d.audio, frame: d.frame,
   };
 }
 

@@ -3,6 +3,7 @@ import { CSSProperties, PointerEvent as RPointerEvent, useEffect, useId, useRef,
 import { API, Asset, Clip, ImageLayer, Layer, TextLayer } from "@/lib/api";
 import { GradeFilter, isNeutral, vignetteStyle } from "@/lib/grade";
 import { StaticOverlays } from "../Player";
+import { camShown, drawFrame, frameGeometry } from "./frame";
 import { at, clamp, Doc, Span, spans, totalLen } from "./model";
 
 export type Sel = { kind: "piece" | "layer" | "sound" | "caption"; id: string } | null;
@@ -42,14 +43,19 @@ export function TextBody({ ly, k }: { ly: TextLayer; k: number }) {
  * keeps music in step, and draws text, pictures, captions, hook and logo on top. Layers can be dragged,
  * scaled and rotated on the picture.
  */
-export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, onSelect, onLayer, assets, onEditText }: {
+export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, onSelect, onLayer, assets, onEditText, onVideo, onPip }: {
   clip: Clip; doc: Doc; T: number; setT: (t: number) => void; playing: boolean; setPlaying: (p: boolean) => void;
   sel: Sel; onSelect: (s: Sel) => void; onLayer: (id: string, patch: Partial<Layer>, commit: boolean) => void;
   assets: Asset[]; onEditText: (id: string) => void;
+  /** The playing video element (the layout editor draws the source picture from it). */
+  onVideo?: (v: HTMLVideoElement | null) => void;
+  /** Picture-in-picture facecam moved or resized on the picture. */
+  onPip?: (pip: { x: number; y: number; w: number }, commit: boolean) => void;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const video = useRef<HTMLVideoElement>(null);
+  const video = useRef<HTMLVideoElement | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
   const sounds = useRef<Record<string, HTMLAudioElement | null>>({});
   const [size, setSize] = useState({ w: 270, h: 480 });
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -61,6 +67,7 @@ export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, on
   const engine = useRef({ T: 0, idx: 0 });
   const live = useRef({ sp, total, doc, playing, setT, setPlaying });
   live.current = { sp, total, doc, playing, setT, setPlaying };
+  const custom = !!doc.frame;
 
   useEffect(() => {
     if (!wrap.current) return;
@@ -149,6 +156,12 @@ export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, on
         } else if (!el.paused) el.pause();
       }
       if (v) { v.volume = clamp(doc.volume, 0, 1); v.muted = doc.volume <= 0; }
+      // hand-made layout: compose the source picture onto the canvas
+      const c = canvas.current;
+      if (v && c && doc.frame && v.readyState >= 2) {
+        const g = c.getContext("2d");
+        if (g) drawFrame(g, v, doc.frame, Tn, c.width, c.height);
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -217,9 +230,18 @@ export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, on
       <div ref={box} className="relative overflow-hidden rounded-xl bg-black shadow-2xl select-none" style={{ width: size.w, height: size.h }}
         onPointerDown={() => onSelect(null)}>
         <GradeFilter id={fid} adjust={clip.adjust} polish={!!clip.toggles.color} sharpenScale={540 / Math.max(200, size.w)} />
-        {clip.preview_status === "ready" ? (
+        {custom ? (
+          <>
+            {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+            <video ref={(el) => { video.current = el; onVideo?.(el); }} key={`src-${clip.id}-${ps}`} src={`${API}/v1/clips/${clip.id}/source.mp4?v=${ps}`}
+              playsInline preload="auto" className="pointer-events-none absolute h-px w-px opacity-0" onLoadedMetadata={() => seek(engine.current.T)} />
+            <canvas ref={canvas} width={Math.round(size.w * 2)} height={Math.round(size.h * 2)} className="h-full w-full"
+              style={graded ? { filter: `url(#${fid})` } : undefined} onClick={() => setPlaying(!playing)} />
+            {doc.frame!.tpl === "pip" && onPip && <PipHandle fr={doc.frame!} T={T} boxEl={box} onPip={onPip} sw={clip.source.width} sh={clip.source.height} />}
+          </>
+        ) : clip.preview_status === "ready" ? (
           // eslint-disable-next-line jsx-a11y/media-has-caption
-          <video ref={video} key={`${clip.id}-${ps}`} src={`${API}/v1/clips/${clip.id}/preview.mp4?v=${ps}`} playsInline preload="auto"
+          <video ref={(el) => { video.current = el; onVideo?.(el); }} key={`${clip.id}-${ps}`} src={`${API}/v1/clips/${clip.id}/preview.mp4?v=${ps}`} playsInline preload="auto"
             className="h-full w-full object-cover" style={graded ? { filter: `url(#${fid})` } : undefined}
             onLoadedMetadata={() => seek(engine.current.T)} onClick={() => setPlaying(!playing)} />
         ) : <div className="flex h-full items-center justify-center text-sm text-mute"><span className="animate-pulse">…</span></div>}
@@ -248,6 +270,38 @@ export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, on
           <audio key={s.id} ref={(el) => { sounds.current[s.id] = el; }} src={`${API}/v1/assets/${s.asset}/file`} preload="auto" />
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Drag the picture-in-picture facecam on the 9:16 frame; the corner resizes it. */
+function PipHandle({ fr, T, boxEl, onPip, sw, sh }: {
+  fr: NonNullable<Doc["frame"]>; T: number; boxEl: React.RefObject<HTMLDivElement | null>; sw: number; sh: number;
+  onPip: (pip: { x: number; y: number; w: number }, commit: boolean) => void;
+}) {
+  const [d, setD] = useState<{ mode: "move" | "size"; px: number; py: number; p0: { x: number; y: number; w: number } } | null>(null);
+  if (!camShown(fr, T)) return null;
+  const geo = frameGeometry(fr, sw, sh, 1, 16 / 9);
+  const [, r] = geo.cam!;
+  const next = (e: RPointerEvent) => {
+    const b = boxEl.current!.getBoundingClientRect();
+    const dx = (e.clientX - d!.px) / b.width, dy = (e.clientY - d!.py) / b.height;
+    return d!.mode === "move" ? { ...d!.p0, x: clamp(d!.p0.x + dx, 0, 1), y: clamp(d!.p0.y + dy, 0, 1) }
+      : { ...d!.p0, w: clamp(d!.p0.w + dx * 2, 0.15, 0.95) };
+  };
+  const down = (mode: "move" | "size") => (e: RPointerEvent) => {
+    e.stopPropagation(); e.preventDefault();
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    setD({ mode, px: e.clientX, py: e.clientY, p0: fr.pip });
+  };
+  const move = (e: RPointerEvent) => { if (d) onPip(next(e), false); };
+  const up = (e: RPointerEvent) => { if (d) { onPip(next(e), true); setD(null); } };
+  return (
+    <div className="absolute" style={{ left: `${r[0] * 100}%`, top: `${(r[1] / (16 / 9)) * 100}%`, width: `${r[2] * 100}%`, height: `${(r[3] / (16 / 9)) * 100}%`,
+      outline: "1px dashed rgba(255,230,0,0.7)", cursor: d ? "grabbing" : "grab", touchAction: "none" }}
+      onPointerDown={down("move")} onPointerMove={move} onPointerUp={up} aria-label="Facecam">
+      <span onPointerDown={down("size")} onPointerMove={move} onPointerUp={up} role="slider" aria-label="Resize" aria-valuenow={fr.pip.w}
+        className="absolute -bottom-2 -right-2 h-3.5 w-3.5 rounded-sm border-2 border-black bg-accent" style={{ cursor: "nwse-resize" }} />
     </div>
   );
 }

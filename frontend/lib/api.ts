@@ -23,8 +23,8 @@ export type ExportOptions = { height: number; audio_kbps: number; container: str
 export type Clip = {
   id: string; job_id: string; start: number; end: number; rank: number; duration_s: number;
   caption_style: string; caption_lang: string; preview_status: string; preview_start: number; preview_end: number;
-  layout: { mode?: string; face_ratio?: number };
-  edits: { deleted: number[]; text: Record<string, string>; layout: string; crop_x: number | null; translated: unknown;
+  layout: { mode?: string; face_ratio?: number; facecam?: Box | null };
+  edits: { deleted: number[]; text: Record<string, string>; layout: string; crop_x: number | null; facecam?: Box | null; translated: unknown;
     cap?: Partial<Style>; adjust?: Adjust; brand?: string | null; logo?: Logo | null };
   meta: {
     title: string; hook_line: string; hashtags: string[]; scores?: Scores; total?: number; confidence: number;
@@ -52,7 +52,13 @@ export type ImageLayer = { id: string; kind: "image"; start: number; end: number
 export type Layer = TextLayer | ImageLayer;
 export type Sound = { id: string; asset: string; start: number; in: number; dur: number; volume: number;
   fade_in: number; fade_out: number; track: number };
-export type StudioDoc = { pieces: Piece[] | null; volume: number; layers: Layer[]; audio: Sound[] };
+/** A rectangle on the source picture, 0-1 of its width and height. */
+export type Box = { x: number; y: number; w: number; h: number };
+export type FrameTpl = "split" | "split_rev" | "pip" | "game" | "cam";
+/** Hand-made layout: a template plus facecam and gameplay boxes drawn on the source picture (see studio.clean_frame). */
+export type Frame = { tpl: FrameTpl; cam: Box; game: Box; split: number; pip: { x: number; y: number; w: number }; border: boolean;
+  cam_start: number | null; cam_end: number | null };
+export type StudioDoc = { pieces: Piece[] | null; volume: number; layers: Layer[]; audio: Sound[]; frame?: Frame | null };
 export type Asset = { id: string; kind: "image" | "audio"; name: string; file: string; size_bytes: number;
   width?: number; height?: number; duration_s?: number };
 export type Peaks = { per_s: number; peaks: number[] };

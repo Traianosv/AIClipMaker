@@ -100,3 +100,27 @@ def test_list_assets_ignores_waveform_caches(tmp_path, monkeypatch):
     (tmp_path / "ast_0123456789.json").write_text('{"id": "ast_0123456789", "kind": "audio", "name": "a.mp3", "file": "x"}')
     (tmp_path / "ast_0123456789.peaks.json").write_text('{"per_s": 50, "peaks": []}')
     assert [a["id"] for a in studio.list_assets()] == ["ast_0123456789"]
+
+
+def test_clean_frame_and_geometry():
+    from app.pipeline import render
+    fr = studio.clean_frame({"tpl": "split", "cam": {"x": 0.9, "y": 0.0, "w": 0.3, "h": 0.3}, "split": 5, "cam_start": 3, "cam_end": 1})
+    assert fr["cam"]["x"] == 0.7                      # pushed back inside the picture
+    assert fr["split"] == 0.7 and fr["cam_start"] is None
+    assert studio.clean_frame("nope") is None
+    geo = render.frame_geometry(fr, 1920, 1080, 1080, 1920)
+    (cw, ch, cx, cy), (dx, dy, dw, dh) = geo["cam"]
+    assert (dy, dw) == (0, 1080) and dh == 1344
+    assert abs(cw / ch - 1080 / 1344) < 0.02 and cx >= 1344 and cx + cw <= 1920
+    (gw, gh, gx, gy), (_, gdy, _, gdh) = geo["game"]
+    assert gdy == 1344 and gdh == 576 and gx + gw <= 1920
+
+
+def test_custom_filters_per_template():
+    from app.pipeline import render
+    for tpl in studio.FRAME_TEMPLATES:
+        fr = studio.clean_frame({"tpl": tpl, "cam_start": 1, "cam_end": 4})
+        plain = render._custom_filters(fr, 1920, 1080, 1080, 1920, timed=False)
+        timed = render._custom_filters(fr, 1920, 1080, 1080, 1920, timed=True)
+        assert "between(t," not in plain
+        assert ("between(t,1.000,4.000)" in timed) == (tpl != "game")

@@ -5,6 +5,8 @@ The document is plain JSON stored on the clip:
   volume  main track loudness, 0-2
   layers  overlays drawn bottom to top: text or image, each with start/end in output seconds and a position
   audio   extra sound (music, effects): [{id, asset, start, in, dur, volume, fade_in, fade_out}]
+  frame   hand-made layout (None = automatic reframing): a template plus a facecam box and a gameplay box drawn on the
+          source picture, see clean_frame()
 """
 from __future__ import annotations
 
@@ -128,8 +130,49 @@ def clean_doc(doc: dict | None, lo: float, hi: float, fonts: list[str]) -> dict 
                        "volume": _num(s.get("volume", 0.6), 0, 2, 0.6), "fade_in": _num(s.get("fade_in", 0), 0, 10, 0),
                        "fade_out": _num(s.get("fade_out", 0), 0, 10, 0), "track": int(_num(s.get("track", 0), 0, 20, 0))})
     out["audio"] = sounds
-    if out["pieces"] is None and not layers and not sounds and out["volume"] == 1.0:
+    out["frame"] = clean_frame(doc.get("frame"))
+    if out["pieces"] is None and not layers and not sounds and out["volume"] == 1.0 and out["frame"] is None:
         return None
+    return out
+
+
+FRAME_TEMPLATES = ("split", "split_rev", "pip", "game", "cam")
+
+
+def _box(v, default: dict) -> dict:
+    """A rectangle on the source picture, as fractions of its width and height, kept inside the picture."""
+    v = v if isinstance(v, dict) else {}
+    w = _num(v.get("w", default["w"]), 0.03, 1, default["w"])
+    h = _num(v.get("h", default["h"]), 0.03, 1, default["h"])
+    return {"x": _num(v.get("x", default["x"]), 0, round(1 - w, 4), default["x"]),
+            "y": _num(v.get("y", default["y"]), 0, round(1 - h, 4), default["y"]), "w": w, "h": h}
+
+
+def clean_frame(f) -> dict | None:
+    """Layout drawn by hand, for when automatic reframing guesses the webcam wrong.
+
+    tpl        split (facecam above gameplay) | split_rev (gameplay above facecam) | pip (gameplay full screen, facecam
+               in a box) | game (only the gameplay box) | cam (only the facecam box)
+    cam, game  {x, y, w, h} on the source picture, 0-1
+    split      share of the 9:16 frame the facecam panel gets in split layouts
+    pip        {x, y, w}: centre and width of the facecam box on the 9:16 frame, 0-1; border draws a white edge
+    cam_start, cam_end   output seconds the facecam shows (None = the whole clip); outside them the gameplay fills
+               the frame
+    """
+    if not isinstance(f, dict):
+        return None
+    pip = f.get("pip") if isinstance(f.get("pip"), dict) else {}
+    out = {"tpl": f.get("tpl") if f.get("tpl") in FRAME_TEMPLATES else "split",
+           "cam": _box(f.get("cam"), {"x": 0.7, "y": 0.05, "w": 0.25, "h": 0.25}),
+           "game": _box(f.get("game"), {"x": 0.2, "y": 0.0, "w": 0.6, "h": 1.0}),
+           "split": _num(f.get("split", 0.38), 0.2, 0.7, 0.38),
+           "pip": {"x": _num(pip.get("x", 0.72), 0, 1, 0.72), "y": _num(pip.get("y", 0.15), 0, 1, 0.15),
+                   "w": _num(pip.get("w", 0.4), 0.15, 0.95, 0.4)},
+           "border": bool(f.get("border", True)), "cam_start": None, "cam_end": None}
+    if f.get("cam_start") is not None and f.get("cam_end") is not None:
+        a, b = _num(f["cam_start"], 0, 3600, 0), _num(f["cam_end"], 0, 3600, 0)
+        if b - a >= 0.1:
+            out["cam_start"], out["cam_end"] = a, b
     return out
 
 
@@ -347,4 +390,23 @@ def filmstrip(video: Path, out: Path, start_s: float = 0.0, step_s: float = 1.0,
     n = max(1, min(600, int(info["duration_s"] / step_s) + 1))
     run([FFMPEG, "-y", "-v", "error", "-nostdin", "-i", str(video), "-vf",
          f"fps=1/{step_s},scale=-2:{height},tile={n}x1", "-frames:v", "1", "-q:v", "6", str(out)])
+    return out
+
+
+_proxy_lock = threading.Lock()
+
+
+def source_proxy(src: str, t0: float, t1: float, out_dir: Path) -> Path:
+    """540p copy of the original footage between t0 and t1 (the preview's window), made once and reused."""
+    out, tag = out_dir / "source.mp4", out_dir / "source.json"
+    want = {"t0": round(t0, 3), "t1": round(t1, 3)}
+    with _proxy_lock:
+        if out.exists() and tag.exists() and json.loads(tag.read_text()) == want:
+            return out
+        tmp = out_dir / "source.tmp.mp4"
+        run([FFMPEG, "-y", "-v", "error", "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", str(src),
+             "-vf", "fps=30,scale=-2:540", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-g", "15",
+             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ac", "2", "-movflags", "+faststart", str(tmp)])
+        tmp.replace(out)
+        tag.write_text(json.dumps(want))
     return out

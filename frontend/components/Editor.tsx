@@ -601,6 +601,10 @@ export default function Editor({ id }: { id: string }) {
                   </label>
                 ))}
               </div>
+              {clip.studio?.frame && (
+                <p className="sm:col-span-2 rounded-lg border border-line bg-bg px-3 py-2 text-xs text-mute">{t("stLayoutInStudio")}{" "}
+                  <button type="button" className="font-semibold text-accent underline" onClick={() => go(`/studio/${clip.id}`)}>🎬 Studio</button></p>
+              )}
               <div><div className="label mb-1.5">{t("layout")} <span className="normal-case opacity-70">({clip.layout?.mode ?? "…"})</span></div>
                 <Seg label={t("layout")} value={clip.edits.layout ?? "auto"} onChange={(v) => patch({ edits: { layout: v, crop_x: v === "crop" ? clip.edits.crop_x ?? 0.5 : null } })}
                   options={[["auto", t("layAuto")], ["stream", t("layStream")], ["crop", t("layCrop")], ["fit", t("layFit")]]} /></div>

@@ -104,6 +104,8 @@ def _frame_filters(layout: dict, src_w: int, src_h: int, out_w: int, out_h: int,
                 f"boxblur=24:2,eq=brightness=-0.12[bg];[fgs]scale={out_w}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2")
     if mode == "center":
         return f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h}"
+    if mode == "custom":
+        return _custom_filters(layout["frame"], src_w, src_h, out_w, out_h, layout.get("timed", False))
     if mode == "stream":
         # facecam on top, gameplay below (the standard stream-clip split)
         cam = layout["cam"]
@@ -134,8 +136,87 @@ def _frame_filters(layout: dict, src_w: int, src_h: int, out_w: int, out_h: int,
     return f"crop={crop_w}:{src_h}:x='{_x_expr(keys_out, src_w, crop_w)}':y=0,scale={out_w}:{out_h}"
 
 
+def _cover(box: dict, sw: int, sh: int, aspect: float) -> tuple[int, int, int, int]:
+    """The largest part of a source box with the given shape (w/h), centred in it: (w, h, x, y) in even pixels.
+    Same rule as coverBox() in frontend/components/studio/frame.ts."""
+    x, y, w, h = box["x"] * sw, box["y"] * sh, box["w"] * sw, box["h"] * sh
+    if w / h > aspect:
+        x, w = x + (w - h * aspect) / 2, h * aspect
+    else:
+        y, h = y + (h - w / aspect) / 2, w / aspect
+    e = lambda v: max(2, int(v / 2) * 2)
+    return e(w), e(h), int(x / 2) * 2, int(y / 2) * 2
+
+
+def frame_geometry(fr: dict, sw: int, sh: int, W: int, H: int) -> dict:
+    """Where each source box lands on the W x H frame for a hand-made layout.
+    Returns {"cam": (crop, (dx, dy, dw, dh)) | None, "game": ..., "full": ...}; crop = (w, h, x, y) on the source.
+    "full" is the gameplay-only frame used while the facecam is hidden. Mirrors frameGeometry() in the Studio."""
+    e = lambda v: max(2, int(v / 2) * 2)
+    tpl = fr["tpl"]
+    g = fr["game"]
+    fw = min(sw, sh * W / H)                       # gameplay-only: full height, centred on the gameplay box
+    fx = min(sw - fw, max(0.0, (g["x"] + g["w"] / 2) * sw - fw / 2))
+    full = ((e(fw), e(sh) if sh % 2 == 0 else sh - 1, int(fx / 2) * 2, 0), (0, 0, W, H))
+    out = {"cam": None, "game": None, "full": full}
+    if tpl in ("split", "split_rev"):
+        ch = e(H * fr["split"])
+        gh = H - ch
+        cam_y, game_y = (0, ch) if tpl == "split" else (gh, 0)
+        out["cam"] = (_cover(fr["cam"], sw, sh, W / ch), (0, cam_y, W, ch))
+        out["game"] = (_cover(g, sw, sh, W / gh), (0, game_y, W, gh))
+    elif tpl == "pip":
+        c = fr["cam"]
+        aspect = (c["w"] * sw) / (c["h"] * sh)
+        pw = e(fr["pip"]["w"] * W)
+        ph = min(e(pw / aspect), e(H * 0.9))
+        px = int(min(W - pw, max(0, fr["pip"]["x"] * W - pw / 2)) / 2) * 2
+        py = int(min(H - ph, max(0, fr["pip"]["y"] * H - ph / 2)) / 2) * 2
+        out["game"] = (_cover(g, sw, sh, W / H), (0, 0, W, H))
+        out["cam"] = (_cover(c, sw, sh, pw / ph), (px, py, pw, ph))
+    elif tpl == "game":
+        out["game"] = (_cover(g, sw, sh, W / H), (0, 0, W, H))
+    else:
+        out["cam"] = (_cover(fr["cam"], sw, sh, W / H), (0, 0, W, H))
+    return out
+
+
+def _custom_filters(fr: dict, sw: int, sh: int, W: int, H: int, timed: bool) -> str:
+    """Filter graph for a hand-made layout. With timed=True the facecam shows only between cam_start and cam_end
+    (output seconds); the rest of the time the gameplay fills the frame."""
+    geo = frame_geometry(fr, sw, sh, W, H)
+    crop = lambda c: f"crop={c[0]}:{c[1]}:{c[2]}:{c[3]}"
+    fit = lambda c, w, h: f"{crop(c)},scale={w}:{h},setsar=1"
+    tpl = fr["tpl"]
+    on = timed and fr.get("cam_start") is not None and tpl != "game"
+    win = f"between(t,{fr['cam_start']:.3f},{fr['cam_end']:.3f})" if on else ""
+    if tpl == "game":
+        return fit(geo["game"][0], W, H)
+    if tpl == "pip":
+        (gc, _), (cc, (px, py, pw, ph)) = geo["game"], geo["cam"]
+        b = max(2, int(W * 0.006) // 2 * 2) if fr.get("border") else 0
+        pad = f",pad={pw + 2 * b}:{ph + 2 * b}:{b}:{b}:white" if b else ""
+        ov = f"overlay={px - b}:{py - b}" + (f":enable='{win}'" if on else "")
+        return f"split[fcs][fgs];[fcs]{fit(cc, pw, ph)}{pad}[fcam];[fgs]{fit(gc, W, H)}[fgame];[fgame][fcam]{ov}"
+    if tpl == "cam":
+        if not on:
+            return fit(geo["cam"][0], W, H)
+        return (f"split[fcs][ffs];[fcs]{fit(geo['cam'][0], W, H)}[fcomp];[ffs]{fit(geo['full'][0], W, H)}[ffull];"
+                f"[ffull][fcomp]overlay=0:0:enable='{win}'")
+    (cc, (_, _, _, chh)), (gc, (_, _, _, ghh)) = geo["cam"], geo["game"]
+    stack = "[fcam][fgame]vstack" if tpl == "split" else "[fgame][fcam]vstack"
+    g = [f"[fcs]{fit(cc, W, chh)}[fcam]", f"[fgs]{fit(gc, W, ghh)}[fgame]"]
+    if not on:
+        return ";".join(["split[fcs][fgs]"] + g + [stack])
+    return ";".join(["split=3[fcs][fgs][ffs]"] + g + [stack + "[fcomp]", f"[ffs]{fit(geo['full'][0], W, H)}[ffull]",
+                                                     f"[ffull][fcomp]overlay=0:0:enable='{win}'"])
+
+
 def resolve_layout(clip: dict, source: dict, visual: dict, t0: float, t1: float) -> dict:
     edits = clip.get("edits") or {}
+    fr = (edits.get("studio") or {}).get("frame")
+    if fr:
+        return {"mode": "custom", "frame": fr, "keys": []}
     choice = edits.get("layout") or "auto"
     gaming = edits.get("content") == "gaming"
     cam = edits.get("facecam") or visual.get("facecam")
@@ -219,6 +300,10 @@ def grade_filters(adjust: dict | None, polish: bool) -> str | None:
 def _visual_for(clip: dict, source: dict, t0: float, t1: float) -> dict:
     """Talking video: shots + faces + active speaker. Gaming: only the facecam box (much cheaper)."""
     edits = clip.get("edits") or {}
+    if (edits.get("studio") or {}).get("frame"):
+        # hand-made layout: nothing to detect
+        return {"facecam": (clip.get("layout") or {}).get("facecam"), "face_ratio": None, "two_face_ratio": None,
+                "track": [], "cuts": [], "jumps": []}
     if edits.get("content") == "gaming" or edits.get("layout") == "stream":
         # the box the preview used (so the export matches what the user saw), else detect it now
         cam = edits.get("facecam") or (clip.get("layout") or {}).get("facecam") or detect_facecam(source["path"], t0, t1)
@@ -359,7 +444,7 @@ def render_final(source: dict, clip: dict, words: list[dict], out_dir: Path,
     seg0, seg1 = min(a for a, _ in tl.segments), max(b for _, b in tl.segments)
     in_start = max(0.0, seg0 - 0.5)
     visual = _visual_for(clip, source, seg0, seg1)
-    layout = resolve_layout(clip, source, visual, seg0, seg1)
+    layout = {**resolve_layout(clip, source, visual, seg0, seg1), "timed": True}
     dedup = output_keys(layout["keys"], tl)
     fps = 60 if source.get("fps", 30) >= 50 else 30
 

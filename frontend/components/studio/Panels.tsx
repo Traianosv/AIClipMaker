@@ -73,11 +73,13 @@ function H({ children }: { children: ReactNode }) {
 
 // ---------------------------------------------------------------- library (left)
 
-export type LibTab = "text" | "media" | "audio" | "fonts";
+export type LibTab = "text" | "media" | "audio" | "fonts" | "layout";
 
-export function Library({ tab, setTab, assets, reloadAssets, onText, onImage, onSound }: {
+export function Library({ tab, setTab, assets, reloadAssets, onText, onImage, onSound, layout }: {
   tab: LibTab; setTab: (t: LibTab) => void; assets: Asset[]; reloadAssets: () => void;
   onText: (p: Partial<TextLayer>) => void; onImage: (a: Asset) => void; onSound: (a: Asset) => void;
+  /** The layout tab's content (templates, facecam and gameplay boxes). */
+  layout: ReactNode;
 }) {
   const t = useT();
   const fonts = useFonts();
@@ -122,8 +124,8 @@ export function Library({ tab, setTab, assets, reloadAssets, onText, onImage, on
   return (
     <div className="flex h-full flex-col" onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => { e.preventDefault(); const f = Array.from(e.dataTransfer.files); send(f, f.every((x) => /\.(ttf|otf)$/i.test(x.name)) ? "font" : "asset"); }}>
-      <div className="grid grid-cols-4 border-b border-line text-[11px] font-semibold">
-        {([["text", "T", t("stText")], ["media", "▣", t("stMedia")], ["audio", "♪", t("stAudio")], ["fonts", "Aa", t("stFonts")]] as [LibTab, string, string][]).map(([k, icon, name]) => (
+      <div className="grid grid-cols-5 border-b border-line text-[11px] font-semibold">
+        {([["text", "T", t("stText")], ["media", "▣", t("stMedia")], ["audio", "♪", t("stAudio")], ["fonts", "Aa", t("stFonts")], ["layout", "◫", t("stLayout")]] as [LibTab, string, string][]).map(([k, icon, name]) => (
           <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}
             className={`flex flex-col items-center gap-0.5 py-2 ${tab === k ? "text-accent" : "text-mute hover:text-ink"}`}>
             <span className="text-base leading-none">{icon}</span>{name}
@@ -132,6 +134,7 @@ export function Library({ tab, setTab, assets, reloadAssets, onText, onImage, on
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
         {error && <p role="alert" className="rounded-lg border border-bad/40 bg-bad/10 px-2 py-1.5 text-xs text-bad">{error}</p>}
+        {tab === "layout" && layout}
         {tab === "text" && (
           <>
             <p className="text-xs text-mute">{t("stTextHint")}</p>

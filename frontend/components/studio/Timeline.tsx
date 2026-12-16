@@ -10,7 +10,7 @@ const ROW = 34, MAIN = 58, CAP = 24, RULER = 24;
 const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120];
 
 type DragKind = "move" | "trim-l" | "trim-r";
-type Drag = { kind: "layer" | "sound" | "piece"; id: string; mode: DragKind; x0: number; y0: number; base: Doc; moved: boolean };
+type Drag = { kind: "layer" | "sound" | "piece" | "cam"; id: string; mode: DragKind; x0: number; y0: number; base: Doc; moved: boolean };
 
 /** Loads an image once (the filmstrip sprite). */
 function useImage(src: string | null) {
@@ -99,7 +99,9 @@ export default function Timeline({ clip, doc, T, setT, pps, setPps, sel, onSelec
   const [drag, setDrag] = useState<Drag | null>(null);
   const [insertAt, setInsertAt] = useState<number | null>(null);
   const [scrub, setScrub] = useState(false);
-  const strip = useImage(clip.preview_status === "ready" ? `${API}/v1/clips/${clip.id}/filmstrip.jpg?v=${clip.preview_start}` : null);
+  const [stripV, setStripV] = useState(0);
+  useEffect(() => { if (clip.preview_status === "ready") setStripV(Date.now()); }, [clip.preview_status]);
+  const strip = useImage(clip.preview_status === "ready" && stripV ? `${API}/v1/clips/${clip.id}/filmstrip.jpg?v=${stripV}` : null);
   const sp: Span[] = spans(doc.pieces);
   const total = totalLen(doc.pieces);
   const [lo, hi] = clip.preview_window;
@@ -161,13 +163,26 @@ export default function Timeline({ clip, doc, T, setT, pps, setPps, sel, onSelec
     if (e.button !== 0) return;
     e.stopPropagation();
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    onSelect({ kind: kind === "layer" ? "layer" : kind === "sound" ? "sound" : "piece", id });
+    onSelect(kind === "cam" ? null : { kind: kind === "layer" ? "layer" : kind === "sound" ? "sound" : "piece", id });
     setDrag({ kind, id, mode, x0: e.clientX, y0: e.clientY, base: doc, moved: false });
   };
   const apply = (e: RPointerEvent, d: Drag, commit: boolean) => {
     const dt = (e.clientX - d.x0) / pps;
     const rows = Math.round((e.clientY - d.y0) / ROW);
     const b = d.base;
+    if (d.kind === "cam") {
+      const f = b.frame!;
+      const full = totalLen(b.pieces);
+      const s0 = f.cam_start ?? 0, e0 = Math.min(full, f.cam_end ?? full), len = e0 - s0;
+      let s = s0, e2 = e0;
+      if (d.mode === "move") { s = clamp(snapTo(s0 + dt, d.id, b), 0, full - len); e2 = s + len; }
+      else if (d.mode === "trim-l") s = clamp(snapTo(s0 + dt, d.id, b), 0, e0 - 0.2);
+      else e2 = clamp(snapTo(e0 + dt, d.id, b), s0 + 0.2, full);
+      const whole = s <= 0.02 && e2 >= full - 0.02;
+      const r = (v: number) => Math.round(v * 1000) / 1000;
+      change(() => ({ ...b, frame: { ...f, cam_start: whole ? null : r(s), cam_end: whole ? null : r(e2) } }), commit);
+      return;
+    }
     if (d.kind === "layer") {
       const l0 = b.layers.find((l) => l.id === d.id)!;
       const len = l0.end - l0.start;
@@ -310,6 +325,25 @@ export default function Timeline({ clip, doc, T, setT, pps, setPps, sel, onSelec
             })}
           </div>
         </div>
+
+        {/* facecam (hand-made layouts): when the webcam is on screen */}
+        {doc.frame && doc.frame.tpl !== "game" && (() => {
+          const f = doc.frame;
+          const a = f.cam_start ?? 0, b = Math.min(total, f.cam_end ?? total);
+          return (
+            <div className="relative flex border-b border-line/60" style={{ height: ROW }}>
+              {label(t("stFacecam"))}
+              <div className="relative flex-1" onPointerDown={(e) => { onSelect(null); seekAt(e.clientX); }}>
+                <div onPointerDown={begin("cam", "cam", "move")} onPointerMove={onMove} onPointerUp={onUp} title={t("stCamTimed")}
+                  className="absolute inset-y-1 flex items-center overflow-hidden rounded-md bg-[#ff3d8b] px-2 text-xs font-semibold text-white"
+                  style={{ left: a * pps, width: Math.max(6, (b - a) * pps), touchAction: "none", cursor: drag ? "grabbing" : "grab" }}>
+                  <span className="truncate">◉ {t("stFacecam")}</span>
+                  {edge("cam", "cam", "l")}{edge("cam", "cam", "r")}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* main video track */}
         <div className="relative flex border-b border-line" style={{ height: MAIN + 8 }}>

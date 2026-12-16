@@ -471,10 +471,15 @@ def patch_clip(cid: str, body: ClipPatch):
                 lo = clip.get("preview_start") if clip.get("preview_start") is not None else clip["start"]
                 hi = clip.get("preview_end") if clip.get("preview_end") is not None else clip["end"]
                 fonts = captions.FONTS + studio.user_font_families()
+                before = (edits.get("studio") or {}).get("frame")
                 try:
                     edits["studio"] = studio.clean_doc(v, max(0.0, lo), min(source["duration_s"], hi), fonts)
                 except ValueError as e:
                     raise HTTPException(400, str(e))
+                after = (edits["studio"] or {}).get("frame")
+                strip = lambda f: f and {k: x for k, x in f.items() if k not in ("cam_start", "cam_end")}
+                if strip(before) != strip(after):
+                    need_preview = True      # the preview (cards, quick edit, filmstrip) shows the new layout
             elif k in ("deleted", "layout", "crop_x", "hook_text", "facecam"):
                 if k in ("layout", "crop_x", "facecam") and edits.get(k) != v:
                     need_preview = True
@@ -516,6 +521,20 @@ def clip_preview(cid: str):
     p = CLIPS / cid / "preview.mp4"
     if not re.fullmatch(r"clip_[0-9a-f]{10}", cid) or not p.exists():
         raise HTTPException(404, "preview not ready")
+    return FileResponse(p, media_type="video/mp4", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/v1/clips/{cid}/source.mp4")
+def clip_source_video(cid: str):
+    """The original, un-reframed footage of the preview's time window (small, for drawing layout boxes on)."""
+    clip = _404(db.get("clips", cid), "clip") if re.fullmatch(r"clip_[0-9a-f]{10}", cid) else None
+    if not clip or clip.get("preview_start") is None:
+        raise HTTPException(404, "preview not ready")
+    source = db.get("sources", clip["source_id"])
+    try:
+        p = studio.source_proxy(source["path"], clip["preview_start"], clip["preview_end"], CLIPS / cid)
+    except MediaError as e:
+        raise HTTPException(500, str(e))
     return FileResponse(p, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
 
