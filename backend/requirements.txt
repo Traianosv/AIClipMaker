@@ -7,6 +7,7 @@ numpy>=1.26
 opencv-python-headless>=4.9,<5
 python-dotenv>=1.0
 pytest>=8
+mcp>=2.3              # MCP server (use the app from Claude Code, Cursor, …)
 # Cohere Transcribe 2 (default transcription engine): runs locally via PyTorch (Apple GPU / CUDA / CPU)
 transformers>=5.27.0
 torch>=2.11

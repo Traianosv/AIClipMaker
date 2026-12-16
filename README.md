@@ -51,6 +51,7 @@ AI model you choose (or nothing at all in **Private** mode).
 - Select several clips and download them as **one ZIP**
 - **Brand presets**: your logo, caption look and colour grade, applied in one click or to every new project
 - **Post directly** to YouTube Shorts, TikTok (as a draft) and Instagram Reels with your own developer apps
+- **MCP server**: drive it from Claude Code, Claude Desktop, Cursor or any MCP client ("make 5 clips from this video")
 
 ## Screenshots
 
@@ -123,6 +124,44 @@ video ─► probe + audio ─► transcribe (Cohere) ──► candidate window
 - **Frontend**: Next.js 16, React 19, Tailwind CSS 4; the player draws captions and grade live so edits are instant
 - **Models**: every model ID and fallback chain lives in [`backend/config/models.yaml`](backend/config/models.yaml)
 
+## Use it from an AI assistant (MCP)
+
+AI Clip Maker ships an [MCP](https://modelcontextprotocol.io) server, so assistants like Claude Code, Claude Desktop or
+Cursor can make and export clips for you. Keep the app running (`./run.sh`), then register the server.
+
+**Claude Code**
+
+```bash
+claude mcp add ai-clip-maker -- /path/to/ai-clip-maker/.venv/bin/python /path/to/ai-clip-maker/backend/app/mcp_server.py
+```
+
+**Claude Desktop, Cursor and others** (`mcpServers` in the client's config file)
+
+```json
+{
+  "mcpServers": {
+    "ai-clip-maker": {
+      "command": "/path/to/ai-clip-maker/.venv/bin/python",
+      "args": ["/path/to/ai-clip-maker/backend/app/mcp_server.py"]
+    }
+  }
+}
+```
+
+Then ask, for example: *"Make 5 punchy clips from ~/Videos/episode12.mp4, wait until they're ready and export the top 3."*
+
+| Tool | What it does |
+|---|---|
+| `make_clips` | Start a project from a local video or YouTube link (asks you to confirm you own the video) |
+| `project_status` | Progress; can wait for the project to finish |
+| `list_projects` | Recent projects |
+| `list_clips` | Ranked clips with score, title, hook, why it works, risks and hashtags |
+| `clip_transcript` | What is said in a clip |
+| `export_clips` | Render clips and save each MP4 with its posting kit to a folder |
+
+Posting to social media is deliberately not available to assistants: publishing stays a click in the app.
+If the API is not on `localhost:8000`, set `CLIPMAKER_API_URL` in the server's environment.
+
 ## Brands
 
 **Settings → Brands**: upload a logo (PNG with transparency works best) and pick a caption style. In the editor's
@@ -150,6 +189,7 @@ backend/
   app/main.py              REST API
   app/pipeline/            media, asr, hype, analysis, captions, render, download, runner
   app/keys.py              API keys (Settings page)  ·  brands.py  ·  social.py (posting)
+  app/mcp_server.py        MCP server for AI assistants
   config/models.yaml       model IDs and fallback chains
   tests/                   pytest
 frontend/
