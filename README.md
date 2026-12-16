@@ -118,8 +118,8 @@ Requirements: macOS (Apple Silicon recommended), Python 3.12, Node.js 20+, pnpm 
 Linux should work too (it falls back to faster-whisper) but is less tested.
 
 ```bash
-git clone https://github.com/Traianosv/ai-clip-maker.git
-cd ai-clip-maker
+git clone https://github.com/Traianosv/AIClipMaker.git
+cd AIClipMaker
 
 brew install ffmpeg-full python@3.12 pnpm node     # macOS; ffmpeg-full includes libass for captions
 python3.12 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
