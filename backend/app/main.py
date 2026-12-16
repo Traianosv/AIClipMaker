@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import brands, db, keys, llm, social
+from . import brands, db, keys, llm, mcp_server, social
 from .pipeline import analysis, captions, render, runner
 from .settings import CLIPS, FFMPEG, JOBS, SOURCES, UPLOADS, env
 
@@ -814,6 +814,19 @@ def clip_posts(cid: str):
 
 
 # ------------------------------------------------------------------ settings + native file dialogs
+
+# ------------------------------------------------------------------ AI assistants (MCP)
+
+@app.get("/v1/mcp")
+def mcp_setup():
+    """Ready-to-paste setup for MCP clients, with this computer's paths."""
+    return mcp_server.setup_info()
+
+
+@app.post("/v1/mcp/test")
+async def mcp_test():
+    return await mcp_server.self_test()
+
 
 @app.get("/v1/settings")
 def read_settings():

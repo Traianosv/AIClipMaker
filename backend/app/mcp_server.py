@@ -200,6 +200,55 @@ async def export_clips(clip_ids: list[str], resolution: Literal[720, 1080, 1440,
     return out
 
 
+# ---- setup help for the Settings page (used by the REST API, not by MCP clients) ----
+
+TOOL_NAMES = ["make_clips", "project_status", "list_projects", "list_clips", "clip_transcript", "export_clips"]
+
+
+def launch_command() -> tuple[str, str]:
+    """The Python interpreter and script an MCP client should start: absolute paths of this install."""
+    import sys
+    here = Path(__file__).resolve()
+    venv_py = here.parents[2] / ".venv" / "bin" / "python"
+    return str(venv_py if venv_py.exists() else Path(sys.executable)), str(here)
+
+
+def setup_info() -> dict:
+    import json
+    import shlex
+    py, script = launch_command()
+    env = {"CLIPMAKER_API_URL": API} if API != "http://localhost:8000" else {}
+    entry = {"command": py, "args": [script], **({"env": env} if env else {})}
+    return {
+        "python": py, "script": script, "tools": TOOL_NAMES,
+        "claude_code": f"claude mcp add ai-clip-maker -- {shlex.quote(py)} {shlex.quote(script)}",
+        "json_config": json.dumps({"mcpServers": {"ai-clip-maker": entry}}, indent=2),
+    }
+
+
+async def self_test(timeout: float = 30) -> dict:
+    """Start the server the way an MCP client does (stdio), list its tools and ask the app for its projects."""
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+    py, script = launch_command()
+
+    async def go() -> dict:
+        params = StdioServerParameters(command=py, args=[script], env={**os.environ, "CLIPMAKER_API_URL": API})
+        async with stdio_client(params) as (r, w):
+            async with ClientSession(r, w) as s:
+                await s.initialize()
+                tools = [t.name for t in (await s.list_tools()).tools]
+                res = await s.call_tool("list_projects", {})
+                if res.is_error:
+                    text = "".join(getattr(c, "text", "") for c in res.content)
+                    return {"ok": False, "message": text[:300]}
+                return {"ok": True, "message": f"Works: {len(tools)} tools, connected to the app."}
+    try:
+        return await asyncio.wait_for(go(), timeout)
+    except Exception as e:   # noqa: BLE001 - report any start-up problem to the user
+        return {"ok": False, "message": f"Could not start the MCP server: {type(e).__name__}: {str(e)[:200]}"}
+
+
 def main() -> None:
     server.run("stdio")
 

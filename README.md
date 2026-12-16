@@ -128,6 +128,8 @@ video ─► probe + audio ─► transcribe (Cohere) ──► candidate window
 
 AI Clip Maker ships an [MCP](https://modelcontextprotocol.io) server, so assistants like Claude Code, Claude Desktop or
 Cursor can make and export clips for you. Keep the app running (`./run.sh`), then register the server.
+The easiest way: open **Settings → AI assistants**. It shows these commands filled in with your own paths, with Copy
+buttons and a **Test** button.
 
 **Claude Code**
 

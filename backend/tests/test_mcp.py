@@ -33,3 +33,14 @@ def test_summary_shape():
                              "source": {"name": "talk.mp4"}, "error": None, "message": None})
     assert s["project_id"] == "job_1" and s["progress_percent"] == 42 and s["video"] == "talk.mp4"
     assert s["open_in_app"].endswith("/#/jobs/job_1") and "error" not in s
+
+
+def test_setup_info_has_real_quoted_paths_and_matches_tools():
+    import json
+    import shlex
+    info = mcp_server.setup_info()
+    assert info["script"].endswith("backend/app/mcp_server.py")
+    assert shlex.split(info["claude_code"])[-2:] == [info["python"], info["script"]]      # survives spaces in paths
+    cfg = json.loads(info["json_config"])["mcpServers"]["ai-clip-maker"]
+    assert cfg == {"command": info["python"], "args": [info["script"]]}
+    assert set(info["tools"]) == {t.name for t in run(mcp_server.server.list_tools())}

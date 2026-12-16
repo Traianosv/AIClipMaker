@@ -5,7 +5,7 @@ import { TKey, useT } from "@/lib/i18n";
 import { Seg, STYLE_OPTIONS } from "./NewProject";
 import { PLATFORMS } from "./Post";
 
-type Tab = "keys" | "brands" | "accounts";
+type Tab = "keys" | "brands" | "accounts" | "assistants";
 
 function Badge({ ok, yes, no }: { ok: boolean; yes: string; no: string }) {
   return <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${ok ? "bg-good/15 text-good" : "bg-panel2 text-mute"}`}>{ok ? `✓ ${yes}` : no}</span>;
@@ -200,6 +200,74 @@ function Accounts({ keys, setKeys }: { keys: KeyInfo[]; setKeys: (k: KeyInfo[]) 
   );
 }
 
+type McpInfo = { python: string; script: string; tools: string[]; claude_code: string; json_config: string };
+
+/** A block of text to paste somewhere else, with a Copy button. */
+function CopyBlock({ text, label, wrap = true }: { text: string; label: string; wrap?: boolean }) {
+  const t = useT();
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* select-all still works */ }
+  };
+  return (
+    <div className="relative">
+      <pre aria-label={label} className={`select-all overflow-x-auto ${wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre"} rounded-xl border border-line bg-bg p-3 pr-20 font-mono text-xs`}>{text}</pre>
+      <button type="button" className="btn absolute right-2 top-2 px-2 py-1 text-xs" onClick={copy}>{copied ? `✓ ${t("copied")}` : t("copy")}</button>
+    </div>
+  );
+}
+
+/** Use the app from Claude Code, Claude Desktop, Cursor… through its MCP server. */
+function Assistants() {
+  const t = useT();
+  const [info, setInfo] = useState<McpInfo | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
+  useEffect(() => { api<McpInfo>("/v1/mcp").then(setInfo).catch((e) => setErr(e.message)); }, []);
+  const test = async () => {
+    setBusy(true); setResult(null);
+    try { setResult(await api<{ ok: boolean; message: string }>("/v1/mcp/test", { method: "POST" })); }
+    catch (e) { setResult({ ok: false, message: (e as Error).message }); } finally { setBusy(false); }
+  };
+  const tools: [string, TKey][] = [["make_clips", "mcpToolMake"], ["project_status", "mcpToolStatus"], ["list_projects", "mcpToolProjects"],
+    ["list_clips", "mcpToolClips"], ["clip_transcript", "mcpToolTranscript"], ["export_clips", "mcpToolExport"]];
+  if (err) return <p className="text-bad">{err}</p>;
+  if (!info) return <p className="text-mute">…</p>;
+  return (
+    <div className="space-y-5">
+      <p className="text-sm text-mute">{t("mcpIntro")}</p>
+      <section className="space-y-2">
+        <h2 className="label">Claude Code</h2>
+        <p className="text-xs text-mute">{t("mcpClaudeCode")}</p>
+        <CopyBlock text={info.claude_code} label="Claude Code" />
+      </section>
+      <section className="space-y-2">
+        <h2 className="label">{t("mcpOtherApps")}</h2>
+        <p className="text-xs text-mute">{t("mcpJson")}</p>
+        <CopyBlock text={info.json_config} label="JSON" wrap={false} />
+      </section>
+      <section className="space-y-2">
+        <h2 className="label">{t("mcpTry")}</h2>
+        <p className="rounded-xl border border-line bg-bg px-3 py-2 text-sm italic">{t("mcpExample")}</p>
+      </section>
+      <section className="space-y-2">
+        <h2 className="label">{t("mcpTools")}</h2>
+        <ul className="space-y-1 text-sm">
+          {tools.filter(([n]) => info.tools.includes(n)).map(([n, k]) => (
+            <li key={n}><code className="mr-2 text-xs text-accent">{n}</code><span className="text-mute">{t(k)}</span></li>
+          ))}
+        </ul>
+        <p className="text-xs text-mute">{t("mcpNoPosting")}</p>
+      </section>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className="btn btn-primary" onClick={test} disabled={busy}>{busy ? t("mcpTesting") : t("mcpTest")}</button>
+        {result && <span className={`text-sm ${result.ok ? "text-good" : "text-bad"}`}>{result.ok ? "✓ " : ""}{result.message}</span>}
+      </div>
+    </div>
+  );
+}
+
 export default function Settings() {
   const t = useT();
   const [tab, setTab] = useState<Tab>("keys");
@@ -213,6 +281,7 @@ export default function Settings() {
     if (q.get("connected")) { setTab("accounts"); setNotice({ ok: true, text: `✓ ${t("connected")}: ${q.get("connected")}` }); }
     if (q.get("error")) { setTab("accounts"); setNotice({ ok: false, text: q.get("error")! }); }
     if (q.get("tab") === "brands") setTab("brands");
+    if (q.get("tab") === "assistants") setTab("assistants");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const noAi = keys.length > 0 && !keys.some((k) => k.group === "ai" && k.set && k.name !== "GROQ_API_KEY");
@@ -221,7 +290,7 @@ export default function Settings() {
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-xl font-bold">{t("settings")}</h1>
       <Seg label={t("settings")} value={tab} onChange={setTab}
-        options={[["keys", t("setKeys")], ["brands", t("setBrands")], ["accounts", t("setAccounts")]]} />
+        options={[["keys", t("setKeys")], ["brands", t("setBrands")], ["accounts", t("setAccounts")], ["assistants", t("setAssistants")]]} />
       {error && <p role="alert" className="card p-4 text-bad">{error}</p>}
       {notice && <p className={`rounded-xl border px-4 py-3 text-sm ${notice.ok ? "border-good/40 bg-good/10 text-good" : "border-bad/40 bg-bad/10 text-bad"}`}>{notice.text}</p>}
       <div className="card p-4 sm:p-5">
@@ -237,6 +306,7 @@ export default function Settings() {
         )}
         {tab === "brands" && <Brands />}
         {tab === "accounts" && <Accounts keys={keys} setKeys={setKeys} />}
+        {tab === "assistants" && <Assistants />}
       </div>
     </div>
   );
