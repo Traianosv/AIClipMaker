@@ -20,14 +20,12 @@ CapCut-style video editor.
 
 </div>
 
-<table>
-<tr>
-<td width="26%" align="center"><img src="docs/screenshots/clip.gif" width="240" alt="An exported clip: word-by-word captions, hook headline, logo, text layers and a sticker" /><br/><sub><b>An exported clip</b></sub></td>
-<td width="74%" align="center"><img src="docs/screenshots/studio.gif" alt="The Studio editor playing the same clip: timeline with video, captions, text, image and music tracks" /><br/><sub><b>…edited in the Studio</b></sub></td>
-</tr>
-</table>
+<img src="docs/screenshots/studio.gif" alt="The Studio editor playing a clip: timeline with video, captions, text, image and music tracks" />
+
 
 ## Why
+
+<img src="docs/screenshots/clip.gif" align="right" width="230" alt="An exported clip: word-by-word captions, hook headline, logo, text layers and a sticker" />
 
 Clipping a 2-hour podcast by hand takes an afternoon. AI Clip Maker watches the whole thing, finds the moments
 that work on their own, scores them like an editor would, reframes them to 9:16, burns in animated captions and
@@ -35,6 +33,10 @@ hands you a posting kit, usually in a few minutes. Want to go further? Open any 
 timeline editor, add titles, images, music and your own fonts, and export.
 
 Everything runs locally; only short text prompts go to the AI model you choose (or nothing at all in **Private** mode).
+
+<sub>Right: a clip exported from the Studio, with captions, hook headline, logo, text layers, a sticker and a music bed.</sub>
+
+<br clear="right" />
 
 ![Ranked clips with scores, hooks and reasons](docs/screenshots/results.png)
 
