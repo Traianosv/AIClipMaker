@@ -292,3 +292,72 @@ export default function Player({
     </div>
   );
 }
+
+/**
+ * Captions, hook headline, brand logo and progress bar for a given moment, without editing handles.
+ * Used by the Studio preview. t is source time (captions follow the footage), out is output time.
+ */
+export function StaticOverlays({ clip, st, t, out, width, showFirst = false }: {
+  clip: Clip; st: Style; t: number; out: number; width: number; showFirst?: boolean;
+}) {
+  const [logoAspect, setLogoAspect] = useState(1);
+  const k = width / 1080;
+  const live = clip.toggles.captions ? clip.chunks.find((c) => t >= c.start && t < c.end) : undefined;
+  const chunk = live ?? (showFirst && clip.toggles.captions ? clip.chunks[0] : undefined);
+  const activeIdx = live ? live.words.reduce((acc, w, i) => (t >= w.start ? i : acc), 0) : -1;
+  const capK = st.cap_scale / 100;
+  const limit = fitWidth(st.cap_scale);
+  const breaks = new Set(chunk?.br ?? []);
+  let longest = 0, run = -1;
+  chunk?.words.forEach((w, i) => {
+    run += w.text.length + 1;
+    if (breaks.has(i) || i === chunk.words.length - 1) { longest = Math.max(longest, run); run = -1; }
+  });
+  const est = longest * st.size * capK * (st.upper ? 0.66 : 0.56);
+  const fs = (est > limit ? Math.max(30, (st.size * capK * limit) / est) : st.size * capK) * k;
+  const stroke = st.box ? 0 : st.outline * capK * k * 2;
+  const font = `"${st.font}", Arial, Helvetica, sans-serif`;
+  const hookK = st.hook_scale / 100;
+  const lg = clip.logo;
+  return (
+    <>
+      {clip.toggles.progress_bar && (
+        <div className="pointer-events-none absolute left-0 top-0 h-[0.5%] bg-accent" style={{ width: `${(100 * out) / Math.max(0.1, clip.out_duration_s)}%` }} />
+      )}
+      {lg?.brand && (() => {
+        const w = lg.scale * 100, h = (lg.scale * 9 / 16) * logoAspect * 100;
+        const left = clamp(lg.x * 100 - w / 2, 0, 100 - w), top = clamp(lg.y * 100 - h / 2, 0, 100 - h);
+        return (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={`${API}/v1/brands/${lg.brand}/logo.png?v=${lg.v ?? 0}`} alt="" draggable={false} className="pointer-events-none absolute"
+            style={{ left: `${left}%`, top: `${top}%`, width: `${w}%`, opacity: lg.opacity }}
+            onLoad={(e) => setLogoAspect(e.currentTarget.naturalHeight / Math.max(1, e.currentTarget.naturalWidth))} />
+        );
+      })()}
+      {clip.toggles.hook_text && clip.hook_text && out < 3 && (
+        <div className="pointer-events-none absolute text-center font-extrabold leading-tight"
+          style={{ left: `${st.hook_x * 100}%`, top: `${st.hook_y * 100}%`, transform: "translate(-50%,-50%)", width: "76%", fontSize: 68 * hookK * k, fontFamily: font }}>
+          <span style={{ background: st.hook_bg, color: st.hook_color, padding: `${10 * hookK * k}px ${18 * hookK * k}px`, boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone" }}>
+            {greekUpper(clip.hook_text)}
+          </span>
+        </div>
+      )}
+      {chunk && (
+        <div className="pointer-events-none absolute text-center leading-[1.12]"
+          style={{ left: `${st.x * 100}%`, top: `${st.y * 100}%`, width: `${(limit / 1080) * 100}%`,
+            transform: `translate(-50%, ${st.anchor === "middle" ? "-50%" : "-100%"})`, fontSize: fs, fontWeight: st.bold ? 800 : 500, fontFamily: font,
+            opacity: live ? 1 : 0.6 }}>
+          <span style={st.box ? { background: hexA(st.box_color, st.box_opacity), padding: `${8 * capK * k}px ${14 * capK * k}px`, boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone" } : undefined}>
+            {chunk.words.map((w, i) => (
+              <span key={i} style={{ color: st.animate && i === activeIdx ? st.active : w.key ? st.accent : st.color, display: "inline-block",
+                transform: st.animate && i === activeIdx && st.scale > 100 ? `scale(${st.scale / 100})` : undefined,
+                WebkitTextStroke: stroke ? `${stroke}px ${st.outline_color}` : undefined, paintOrder: "stroke fill", margin: "0 0.14em" }}>
+                {st.upper ? greekUpper(w.text) : w.text}
+              </span>
+            )).flatMap((el, i) => (breaks.has(i) ? [el, <br key={`br${i}`} />] : [el]))}
+          </span>
+        </div>
+      )}
+    </>
+  );
+}

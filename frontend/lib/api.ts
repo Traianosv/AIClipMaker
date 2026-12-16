@@ -18,7 +18,7 @@ export type SocialStatus = Record<"youtube" | "tiktok" | "instagram", { configur
 export type Post = { id: string; render_id: string; clip_id: string; platform: string; status: string; progress: number; url: string | null; error: string | null };
 export type Adjust = Partial<Record<"brightness" | "contrast" | "saturation" | "warmth" | "tint" | "sharpen" | "vignette", number>> & { look?: string | null };
 export type Scores = Record<"hook" | "clarity" | "payoff" | "emotion" | "pacing" | "value" | "loop" | "visual", number>;
-export type Render = { id: string; status: string; progress: number; duration_s?: number; size_bytes?: number; error?: string; saved_to?: string | null };
+export type Render = { id: string; status: string; progress: number; duration_s?: number; size_bytes?: number; error?: string; saved_to?: string | null; current?: boolean | null };
 export type ExportOptions = { height: number; audio_kbps: number; container: string };
 export type Clip = {
   id: string; job_id: string; start: number; end: number; rank: number; duration_s: number;
@@ -36,7 +36,31 @@ export type Clip = {
   toggles: Record<string, boolean>; hook_text: string | null; style: Style; adjust: Adjust; fonts: string[];
   brand: string | null; logo: Logo | null;
   source: { duration_s: number; width: number; height: number; name: string };
+  studio: StudioDoc | null; preview_window: [number, number];
 };
+
+// ---------------------------------------------------------------- Studio editor document (edits.studio)
+/** A piece of the main video track: source seconds a..b, played at speed. Pieces play in array order. */
+export type Piece = { id: string; a: number; b: number; speed: number };
+export type TextLayer = {
+  id: string; kind: "text"; start: number; end: number; track: number; text: string; font: string; size: number; color: string;
+  bold: boolean; italic: boolean; align: "left" | "center" | "right"; outline: number; outline_color: string; shadow: boolean;
+  bg: string | null; bg_opacity: number; x: number; y: number; rotation: number; opacity: number;
+};
+export type ImageLayer = { id: string; kind: "image"; start: number; end: number; track: number; asset: string;
+  x: number; y: number; w: number; rotation: number; opacity: number };
+export type Layer = TextLayer | ImageLayer;
+export type Sound = { id: string; asset: string; start: number; in: number; dur: number; volume: number;
+  fade_in: number; fade_out: number; track: number };
+export type StudioDoc = { pieces: Piece[] | null; volume: number; layers: Layer[]; audio: Sound[] };
+export type Asset = { id: string; kind: "image" | "audio"; name: string; file: string; size_bytes: number;
+  width?: number; height?: number; duration_s?: number };
+export type Peaks = { per_s: number; peaks: number[] };
+
+/** Upload a file's raw bytes (assets, fonts). */
+export async function upload<T>(path: string, file: File): Promise<T> {
+  return api<T>(`${path}${path.includes("?") ? "&" : "?"}name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+}
 export type Stage = { name: string; status: string; progress: number; seconds?: number; model?: string; engine?: string; count?: number;
   started_at?: number; note?: string; estimate?: boolean; expect_s?: number };
 export type Job = {

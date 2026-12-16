@@ -8,6 +8,7 @@ import { ExportButton, ScoreBadge } from "./JobView";
 import { Seg, STYLE_OPTIONS } from "./NewProject";
 import Player, { Target } from "./Player";
 import PostPanel from "./Post";
+import { useFonts } from "@/lib/fonts";
 
 const CLIP_TOGGLES = ["silence_trim", "filler_trim", "punch_in", "progress_bar", "profanity"] as const;
 const FILLERS = new Set(["um", "uh", "uhm", "umm", "erm", "hmm", "εε", "εεε", "εεεε", "μμ", "μμμ", "μμμμ", "εμ", "εμμ", "αα", "ααα"]);
@@ -117,6 +118,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
 
 export default function Editor({ id }: { id: string }) {
   const t = useT();
+  useFonts();          // the user's uploaded fonts, so captions preview in them
   const [clip, setClip] = useState<Clip | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -295,6 +297,7 @@ export default function Editor({ id }: { id: string }) {
           </div>
         </div>
         <div className="flex items-center gap-3">
+          <button className="btn btn-primary text-xs" onClick={() => go(`/studio/${clip.id}`)}>🎬 {t("stOpen")}</button>
           <p className="text-xs text-mute tabular-nums" aria-live="polite">
             {saving ? "…" : ""} {fmtTime(clip.start)}–{fmtTime(clip.end)} · {t("sourceLen")} {(clip.end - clip.start).toFixed(1)}s → {t("outLen")} {clip.out_duration_s.toFixed(1)}s
           </p>
@@ -375,6 +378,7 @@ export default function Editor({ id }: { id: string }) {
 
           {tab === "transcript" && (
             <div>
+              {clip.studio?.pieces && <p className="mb-3 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-xs">{t("stCutsInStudio")}</p>}
               <Trim clip={clip} onCommit={patch} />
               {!clip.has_transcript ? <p className="text-sm text-mute">{t("noTranscript")}</p> : (
                 <>

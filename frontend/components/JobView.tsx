@@ -36,11 +36,13 @@ export function ScoreBadge({ clip }: { clip: Clip }) {
 export function ExportButton({ clip, onChange, big = false, options }: { clip: Clip; onChange?: () => void; big?: boolean; options?: ExportOptions }) {
   const t = useT();
   const [render, setRender] = useState<Render | null>(clip.renders[0] ?? null);
-  const [stale, setStale] = useState(false);
+  // an export made before the latest edits is out of date (the server compares the edits it was made from)
+  const [stale, setStale] = useState(clip.renders[0]?.current === false);
   const [error, setError] = useState("");
   const editsKey = JSON.stringify([clip.start, clip.end, clip.edits, clip.caption_style, clip.caption_lang, clip.meta.title, clip.meta.hashtags, options]);
   const first = useRef(editsKey);
   useEffect(() => { if (editsKey !== first.current) setStale(true); }, [editsKey]);
+  useEffect(() => { if (clip.renders[0]?.current === false) setStale(true); }, [clip.renders]);
 
   useEffect(() => {
     if (!render || !["queued", "rendering"].includes(render.status)) return;
@@ -139,7 +141,8 @@ function ClipCard({ id, onGone, refreshKey, checked, onCheck }: {
         {clip.out_duration_s > 60 && <p className="text-xs text-warn">▲ {t("musicWarn")}</p>}
         <p className="text-xs text-mute">{(m.hashtags ?? []).join(" ")}</p>
         <div className="mt-auto flex flex-wrap gap-2 pt-2">
-          <button className="btn btn-primary" onClick={() => go(`/clips/${clip.id}`)}>{t("edit")}</button>
+          <button className="btn btn-primary" onClick={() => go(`/studio/${clip.id}`)}>{t("edit")}</button>
+          <button className="btn" onClick={() => go(`/clips/${clip.id}`)}>{t("stQuickEdit")}</button>
           <ExportButton clip={clip} onChange={load} />
           {!m.raw && <button className="btn btn-ghost" disabled={busy} onClick={async () => {
             setBusy(true);

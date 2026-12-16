@@ -39,6 +39,11 @@ _CAP_COLORS = ("color", "active", "accent", "outline_color", "box_color", "hook_
 _CAP_BOOLS = ("box", "upper", "bold", "animate")
 
 
+def _user_fonts() -> list[str]:
+    from ..studio import user_font_families      # fonts the user uploaded in the Studio
+    return user_font_families()
+
+
 def clean_cap(d: dict) -> dict:
     """Validate an edits["cap"] patch. None values mean "back to the style default"."""
     out: dict = {}
@@ -52,7 +57,7 @@ def clean_cap(d: dict) -> dict:
             out[k] = v.upper()
         elif k in _CAP_BOOLS:
             out[k] = bool(v)
-        elif k == "font" and v in FONTS:
+        elif k == "font" and (v in FONTS or v in _user_fonts()):
             out[k] = v
     return out
 
@@ -75,24 +80,45 @@ def toggles_of(edits: dict | None) -> dict:
 # ------------------------------------------------------------------ timeline
 
 class Timeline:
-    """Kept source-time segments and the source->output time mapping."""
+    """Source-time pieces in output order and the source->output time mapping.
 
-    def __init__(self, segments: list[tuple[float, float]]):
+    The automatic cut keeps pieces in source order at normal speed. The Studio editor may reorder pieces
+    and change their speed, so a piece is (a, b) with an optional playback speed.
+    """
+
+    def __init__(self, segments: list[tuple[float, float]], speeds: list[float] | None = None):
         self.segments = segments
+        self.speeds = list(speeds) if speeds else [1.0] * len(segments)
         self.offsets = []
         acc = 0.0
-        for a, b in segments:
+        for (a, b), sp in zip(segments, self.speeds):
             self.offsets.append(acc)
-            acc += b - a
+            acc += (b - a) / sp
         self.duration = acc
 
+    @property
+    def custom(self) -> bool:
+        """True when pieces are reordered or sped up (the render then frames each piece on its own)."""
+        return any(abs(sp - 1) > 1e-6 for sp in self.speeds) or any(
+            b0 > a1 + 1e-6 for (_, b0), (a1, _) in zip(self.segments, self.segments[1:]))
+
     def map(self, t: float) -> float:
-        for (a, b), off in zip(self.segments, self.offsets):
-            if t < a:
-                return off
-            if t <= b:
-                return off + (t - a)
-        return self.duration
+        """Output time of source time t. A time inside no piece maps to the end of the piece just before it
+        (or the start of the first piece after it), which is where a cut puts it."""
+        for (a, b), off, sp in zip(self.segments, self.offsets, self.speeds):
+            if a <= t <= b:
+                return off + (t - a) / sp
+        before = [(b, off + (b - a) / sp) for (a, b), off, sp in zip(self.segments, self.offsets, self.speeds) if b <= t]
+        if before:
+            return max(before)[1]
+        after = [(a, off) for (a, _), off in zip(self.segments, self.offsets) if a >= t]
+        return min(after)[1] if after else self.duration
+
+
+def studio_pieces(edits: dict | None) -> list[dict] | None:
+    """The Studio main track (pieces of source in output order), or None when the automatic cut is used."""
+    pieces = ((edits or {}).get("studio") or {}).get("pieces")
+    return pieces or None
 
 
 def build_timeline(words: list[dict], start: float, end: float, edits: dict | None, duration: float) -> tuple[list[dict], Timeline]:
@@ -100,6 +126,17 @@ def build_timeline(words: list[dict], start: float, end: float, edits: dict | No
     edits = edits or {}
     tog = toggles_of(edits)
     deleted = set(edits.get("deleted") or [])
+    pieces = studio_pieces(edits)
+    if pieces:
+        # Studio main track: the user's pieces decide what plays; a word belongs to the piece holding its middle.
+        kept = []
+        for n, p in enumerate(pieces):
+            a, b = p["a"], p["b"]
+            for w in words:
+                mid = (w["start"] + w["end"]) / 2
+                if a <= mid <= b and w["i"] not in deleted and not (tog["filler_trim"] and is_filler(w["text"])):
+                    kept.append({**w, "start": max(a, w["start"]), "end": min(b, w["end"]), "_p": n})
+        return kept, Timeline([(p["a"], p["b"]) for p in pieces], [p.get("speed", 1.0) for p in pieces])
     span = [w for w in words if w["start"] >= start - 0.02 and w["end"] <= end + 0.02]
     kept = [w for w in span if w["i"] not in deleted and not (tog["filler_trim"] and is_filler(w["text"]))]
     if not kept:
@@ -175,13 +212,14 @@ def chunk_words(kept: list[dict], edits: dict | None, style_id: str, keywords: l
                 flush()
         cur.append(item)
         nxt = kept[k + 1] if k + 1 < len(kept) else None
-        if nxt is None or ends_sentence(w["text"]) or nxt["start"] - w["end"] > 0.6:
+        if nxt is None or ends_sentence(w["text"]) or nxt["start"] - w["end"] > 0.6 or nxt.get("_p") != w.get("_p"):
             flush()
         elif w["text"].rstrip().endswith(",") and len(cur) >= max(2, style["max_words"] // 2):
             flush()
     flush()
     for a, b in zip(chunks, chunks[1:]):
-        a["end"] = min(max(a["end"] + 0.12, a["end"]), b["start"])
+        if b["start"] >= a["end"]:          # (Studio pieces may play out of source order)
+            a["end"] = min(a["end"] + 0.12, b["start"])
     if chunks:
         chunks[-1]["end"] += 0.15
     return chunks

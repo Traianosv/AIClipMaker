@@ -5,6 +5,7 @@ import NewProject from "./NewProject";
 import JobView from "./JobView";
 import Editor from "./Editor";
 import Settings from "./Settings";
+import Studio from "./studio/Studio";
 
 function useHash() {
   const [hash, setHash] = useState("");
@@ -24,6 +25,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   const hash = useHash();
   const [, kindQ = "", id] = hash.split("/");
   const kind = kindQ.split("?")[0];
+  if (kind === "studio" && id) return <Studio key={id} id={id} />;
   return (
     <div className="mx-auto flex min-h-screen max-w-7xl flex-col px-4 sm:px-6">
       <header className="flex items-center justify-between gap-4 py-5">

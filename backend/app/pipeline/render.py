@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -11,7 +10,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
-from ..settings import FFMPEG, FONTS
+from .. import studio
+from ..settings import FFMPEG
 from . import captions as cap
 from .media import MediaError, analyse_visual, detect_facecam, grab_frame
 
@@ -265,8 +265,9 @@ def render_preview(source: dict, clip: dict, out_dir: Path, progress: Callable[[
     The web player overlays captions and skips cut segments live."""
     out_dir.mkdir(parents=True, exist_ok=True)
     pad = 10.0   # room to adjust the cut in the editor without re-rendering
-    t0 = max(0.0, clip["start"] - pad)
-    t1 = min(source["duration_s"], clip["end"] + pad)
+    pieces = cap.studio_pieces(clip.get("edits")) or []
+    t0 = max(0.0, min([clip["start"]] + [p["a"] for p in pieces]) - pad)
+    t1 = min(source["duration_s"], max([clip["end"]] + [p["b"] for p in pieces]) + pad)
     visual = _visual_for(clip, source, t0, t1)
     (out_dir / "visual.json").write_text(json.dumps({"t0": t0, "t1": t1, **visual}))
     layout = resolve_layout(clip, source, visual, t0, t1)
@@ -355,29 +356,22 @@ def render_final(source: dict, clip: dict, words: list[dict], out_dir: Path,
     (out_dir / "captions.ass").write_text(cap.build_ass(data["chunks"], tl, style, hook, edits), encoding="utf-8")
     (out_dir / "captions.srt").write_text(cap.build_srt(data["srt_chunks"], tl), encoding="utf-8")
 
-    seg0, seg1 = tl.segments[0][0], tl.segments[-1][1]
+    seg0, seg1 = min(a for a, _ in tl.segments), max(b for _, b in tl.segments)
     in_start = max(0.0, seg0 - 0.5)
     visual = _visual_for(clip, source, seg0, seg1)
     layout = resolve_layout(clip, source, visual, seg0, seg1)
-    keys_out = [(round(tl.map(t), 3), x) for t, x in layout["keys"]]
-    dedup: list[tuple[float, float]] = []
-    for t, x in keys_out:      # keys inside a cut collapse onto one output time
-        if dedup and t - dedup[-1][0] < 0.0005:
-            if abs(x - dedup[-1][1]) > 0.002:      # keep the held position, then jump 1 ms later
-                dedup.append((dedup[-1][0] + 0.001, x))
-            continue
-        dedup.append((t, x))
+    dedup = output_keys(layout["keys"], tl)
     fps = 60 if source.get("fps", 30) >= 50 else 30
 
     n = len(tl.segments)
     g = [f"[0:v]fps={fps},split={n}" + "".join(f"[vs{k}]" for k in range(n)),
          f"[0:a]aresample=48000,asplit={n}" + "".join(f"[as{k}]" for k in range(n))]
-    for k, (a, b) in enumerate(tl.segments):
-        g.append(f"[vs{k}]trim=start={a - in_start:.3f}:end={b - in_start:.3f},setpts=PTS-STARTPTS[v{k}]")
-        g.append(f"[as{k}]atrim=start={a - in_start:.3f}:end={b - in_start:.3f},asetpts=PTS-STARTPTS[a{k}]")
+    for k, ((a, b), sp) in enumerate(zip(tl.segments, tl.speeds)):
+        g.append(f"[vs{k}]trim=start={a - in_start:.3f}:end={b - in_start:.3f},setpts=(PTS-STARTPTS)/{sp:.4f}[v{k}]")
+        g.append(f"[as{k}]atrim=start={a - in_start:.3f}:end={b - in_start:.3f},asetpts=PTS-STARTPTS{atempo(sp)}[a{k}]")
     g.append("".join(f"[v{k}][a{k}]" for k in range(n)) + f"concat=n={n}:v=1:a=1[vc][ac]")
 
-    chain = [_frame_filters(layout, source["width"], source["height"], OUT_W, OUT_H, dedup)]
+    chain = ([f"fps={fps}"] if tl.custom else []) + [_frame_filters(layout, source["width"], source["height"], OUT_W, OUT_H, dedup)]
     grade = grade_filters(edits.get("adjust"), tog["color"])
     if grade:
         chain.append(grade)
@@ -385,14 +379,9 @@ def render_final(source: dict, clip: dict, words: list[dict], out_dir: Path,
     if zooms:
         z = "1+0.1*(" + "+".join(f"between(in_time,{a},{b})" for a, b in zooms) + ")"
         chain.append(f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={OUT_W}x{OUT_H}:fps={fps}")
+    fonts = ":fontsdir=fonts" if studio.fonts_dir(out_dir) else ""
     if data["chunks"] or hook:
-        ass = "ass=captions.ass"
-        if FONTS.exists() and any(FONTS.glob("*.[to]tf")):
-            link = out_dir / "fonts"
-            if not link.exists():
-                os.symlink(FONTS, link)
-            ass += ":fontsdir=fonts"
-        chain.append(ass)
+        chain.append("ass=captions.ass" + fonts)
     g.append("[vc]" + ",".join(chain) + "[vf]")
     last = "[vf]"
     logo_in: list[str] = []
@@ -402,16 +391,40 @@ def render_final(source: dict, clip: dict, words: list[dict], out_dir: Path,
         g.append(f"[1:v]{logo[1]}[lg]")
         g.append(f"{last}[lg]{logo[2]}[vl]")
         last = "[vl]"
+    doc = edits.get("studio") or {}
+    extra_in: list[str] = []
+    next_in = 1 + (1 if logo else 0)
+    last, n_in = studio_overlays(g, last, doc.get("layers") or [], out_dir, OUT_W, OUT_H, fps, fonts, extra_in, next_in)
     if tog["progress_bar"]:
         g.append(f"color=c=0xFFE600:s={OUT_W}x{max(6, OUT_H // 192)}:r={fps}:d={tl.duration + 1:.2f}[bar]")
         g.append(f"{last}[bar]overlay=x='-W+W*t/{tl.duration:.3f}':y=0:shortest=1[vp]")
         last = "[vp]"
     g.append(f"{last}format=yuv420p[v]")
-    # light noise reduction, then -14 LUFS integrated with a -1 dBTP limiter
-    g.append("[ac]afftdn=nr=6:nf=-45,loudnorm=I=-14:TP=-1:LRA=11,aresample=48000[a]")
+    # light noise reduction on the speech, the Studio's music and sounds mixed in, then -14 LUFS with a -1 dBTP limiter
+    vol = float(doc.get("volume", 1.0))
+    g.append(f"[ac]afftdn=nr=6:nf=-45,aformat=channel_layouts=stereo,volume={vol:.3f}[voice]")
+    mix = ["[voice]"]
+    for j, snd in enumerate(doc.get("audio") or []):
+        path = studio.asset_path(snd["asset"])
+        if path is None or snd["start"] >= tl.duration:
+            continue
+        extra_in += ["-i", str(path)]
+        ms = int(snd["start"] * 1000)
+        f = (f"[{n_in}:a]atrim=start={snd['in']:.3f}:end={snd['in'] + snd['dur']:.3f},asetpts=PTS-STARTPTS,"
+             f"aresample=48000,aformat=channel_layouts=stereo,volume={snd['volume']:.3f}")
+        if snd.get("fade_in"):
+            f += f",afade=t=in:st=0:d={snd['fade_in']:.3f}"
+        if snd.get("fade_out"):
+            f += f",afade=t=out:st={max(0.0, snd['dur'] - snd['fade_out']):.3f}:d={snd['fade_out']:.3f}"
+        g.append(f + f",adelay={ms}|{ms}[m{j}]")
+        mix.append(f"[m{j}]")
+        n_in += 1
+    if len(mix) > 1:
+        g.append("".join(mix) + f"amix=inputs={len(mix)}:normalize=0:duration=first:dropout_transition=0[mx]")
+    g.append(f"{'[mx]' if len(mix) > 1 else '[voice]'}loudnorm=I=-14:TP=-1:LRA=11,aresample=48000[a]")
 
     (out_dir / "graph.txt").write_text(";\n".join(g))
-    _run_ffmpeg(["-ss", f"{in_start:.3f}", "-t", f"{seg1 - in_start + 0.5:.3f}", "-i", source["path"], *logo_in,
+    _run_ffmpeg(["-ss", f"{in_start:.3f}", "-t", f"{seg1 - in_start + 0.5:.3f}", "-i", source["path"], *logo_in, *extra_in,
                  "-filter_complex", ";".join(g), "-map", "[v]", "-map", "[a]", "-r", str(fps), *_venc(False, mbps),
                  "-c:a", "aac", "-b:a", f"{audio_kbps}k", "-ar", "48000", "-ac", "2", "-t", f"{tl.duration:.3f}",
                  "-movflags", "+faststart", out_name], out_dir, tl.duration, progress)
@@ -444,6 +457,117 @@ def render_final(source: dict, clip: dict, words: list[dict], out_dir: Path,
     return {"path": str(out_dir / out_name), "kit_path": str(kit), "duration_s": round(tl.duration, 2),
             "size_bytes": (out_dir / out_name).stat().st_size, "slug": slug, "ext": ext,
             "has_captions": bool(data["srt_chunks"])}
+
+
+def atempo(speed: float) -> str:
+    """Audio speed change that keeps the pitch (atempo takes 0.5-2 per stage)."""
+    if abs(speed - 1) < 1e-6:
+        return ""
+    stages, s = [], speed
+    while s > 2:
+        stages.append(2.0)
+        s /= 2
+    while s < 0.5:
+        stages.append(0.5)
+        s /= 0.5
+    stages.append(s)
+    return "," + ",".join(f"atempo={x:.4f}" for x in stages)
+
+
+def _interp(keys: list[tuple[float, float]], t: float) -> float:
+    if t <= keys[0][0]:
+        return keys[0][1]
+    for (ta, xa), (tb, xb) in zip(keys, keys[1:]):
+        if ta <= t <= tb:
+            return xa + (xb - xa) * (t - ta) / max(1e-6, tb - ta)
+    return keys[-1][1]
+
+
+def output_keys(keys: list[tuple[float, float]], tl: cap.Timeline) -> list[tuple[float, float]]:
+    """Crop keys (source time) moved onto the output timeline, piece by piece, so cuts, reordered pieces and
+    speed changes all keep the crop on the right face. At a cut the crop holds, then jumps 1 ms later."""
+    if not keys:
+        return []
+    pts: list[tuple[float, float]] = []
+    for (a, b), off, sp in zip(tl.segments, tl.offsets, tl.speeds):
+        inside = [(a, _interp(keys, a))] + [(t, x) for t, x in keys if a < t < b] + [(b, _interp(keys, b))]
+        pts += [(round(off + (t - a) / sp, 3), x) for t, x in inside]
+    dedup: list[tuple[float, float]] = []
+    for t, x in pts:
+        if dedup and t - dedup[-1][0] < 0.0005:
+            if abs(x - dedup[-1][1]) > 0.002:
+                dedup.append((dedup[-1][0] + 0.001, x))
+            continue
+        dedup.append((t, x))
+    return dedup
+
+
+def _ass_text_layers(layers: list[dict]) -> str:
+    """ASS file for Studio text layers. Same placement rules as the web preview: (x, y) is the anchor point
+    (centre, or the left/right edge for left/right aligned text), size is in pixels of a 1080-wide frame."""
+    head = (f"[Script Info]\nScriptType: v4.00+\nPlayResX: {cap.W}\nPlayResY: {cap.H}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n"
+            "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+            "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n")
+    styles, events = [], []
+    for n, ly in enumerate(layers):
+        a = int(round((1 - ly["opacity"]) * 255))
+        size = round(ly["size"])
+        primary = cap._ass_color(ly["color"], a)
+        if ly.get("bg"):
+            box_a = int(round((1 - ly["bg_opacity"] * ly["opacity"]) * 255))
+            border, outline, out_col, back, shadow = 3, round(size * 0.18), cap._ass_color(ly["bg"], box_a), cap._ass_color(ly["bg"], box_a), 0
+        else:
+            border, outline, out_col = 1, ly["outline"], cap._ass_color(ly["outline_color"], a)
+            back = cap._ass_color("#000000", min(255, a + 0x60))
+            shadow = round(size * 0.06) if ly.get("shadow") else 0
+        an = {"left": 4, "center": 5, "right": 6}[ly["align"]]
+        styles.append(f"Style: L{n},{ly['font']},{size},{primary},{primary},{out_col},{back},{-1 if ly['bold'] else 0},"
+                      f"{-1 if ly['italic'] else 0},0,0,100,100,0,0,{border},{outline},{shadow},{an},0,0,0,1")
+        text = "\\N".join(cap._esc(line) for line in ly["text"].split("\n"))
+        x, y = round(ly["x"] * cap.W), round(ly["y"] * cap.H)
+        rot = f"\\frz{-ly['rotation']:.1f}" if ly["rotation"] else ""
+        events.append(f"Dialogue: {n},{cap._ts(ly['start'])},{cap._ts(ly['end'])},L{n},,0,0,0,,{{\\pos({x},{y}){rot}}}{text}")
+    return head + "\n".join(styles) + "\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" + "\n".join(events) + "\n"
+
+
+def studio_overlays(g: list[str], last: str, layers: list[dict], out_dir: Path, out_w: int, out_h: int, fps: int,
+                    fonts: str, inputs: list[str], next_in: int) -> tuple[str, int]:
+    """Draw the Studio's text and image layers bottom to top. Runs of text layers become one ASS pass, so the
+    stacking order between text and pictures is kept. Appends filters to g and input files to inputs."""
+    run: list[dict] = []
+    k = 0
+
+    def flush_text() -> None:
+        nonlocal last, run, k
+        if not run:
+            return
+        name = f"layers_{k}.ass"
+        (out_dir / name).write_text(_ass_text_layers(run), encoding="utf-8")
+        g.append(f"{last}ass={name}{fonts}[ly{k}]")
+        last, run, k = f"[ly{k}]", [], k + 1
+
+    for ly in layers:
+        if ly["kind"] == "text":
+            run.append(ly)
+            continue
+        flush_text()
+        path = studio.asset_path(ly["asset"])
+        if path is None:
+            continue
+        inputs += (["-stream_loop", "-1"] if path.suffix.lower() == ".gif" else ["-loop", "1", "-framerate", str(fps)]) + ["-i", str(path)]
+        w = max(2, int(out_w * ly["w"]) // 2 * 2)
+        f = f"[{next_in}:v]scale={w}:-2,format=rgba"
+        if ly["opacity"] < 1:
+            f += f",colorchannelmixer=aa={ly['opacity']:.3f}"
+        if ly["rotation"]:
+            r = f"{ly['rotation'] * 3.141592653589793 / 180:.5f}"
+            f += f",rotate={r}:c=none:ow=rotw({r}):oh=roth({r})"
+        g.append(f + f"[im{k}]")
+        g.append(f"{last}[im{k}]overlay=x='{ly['x'] * out_w:.1f}-w/2':y='{ly['y'] * out_h:.1f}-h/2':"
+                 f"enable='between(t,{ly['start']:.3f},{ly['end']:.3f})':shortest=1:format=auto[ly{k}]")
+        last, k, next_in = f"[ly{k}]", k + 1, next_in + 1
+    flush_text()
+    return last, next_in
 
 
 def cleanup(path: Path) -> None:

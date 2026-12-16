@@ -17,8 +17,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import brands, db, keys, llm, mcp_server, social
+from . import brands, db, keys, llm, mcp_server, social, studio
 from .pipeline import analysis, captions, render, runner
+from .pipeline.media import MediaError
 from .settings import CLIPS, FFMPEG, JOBS, SOURCES, UPLOADS, env
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -318,7 +319,15 @@ def job_candidates(jid: str):
 
 def _clip_card(c: dict) -> dict:
     c["duration_s"] = round(c["end"] - c["start"], 2)
-    c["renders"] = db.query("SELECT id, status, progress, duration_s, size_bytes, error, saved_to FROM renders WHERE clip_id=? ORDER BY created_at DESC", [c["id"]])
+    rows = db.query("SELECT id, status, progress, duration_s, size_bytes, error, saved_to, preset FROM renders WHERE clip_id=? ORDER BY created_at DESC", [c["id"]])
+    for r in rows:      # does this export still match the clip's edits?
+        try:
+            preset = json.loads(r.pop("preset") or "{}")
+            opts = {k: preset[k] for k in ("height", "audio_kbps", "container")}
+            r["current"] = preset.get("sig") == _render_sig(c, opts)
+        except (ValueError, KeyError):
+            r["current"] = None
+    c["renders"] = rows
     return c
 
 
@@ -369,7 +378,9 @@ def _clip_full(clip: dict) -> dict:
         "adjust": edits.get("adjust") or {},
         "brand": edits.get("brand"),
         "logo": edits.get("logo"),
-        "fonts": captions.FONTS,
+        "fonts": captions.FONTS + [f for f in studio.user_font_families() if f not in captions.FONTS],
+        "studio": edits.get("studio"),
+        "preview_window": [lo, hi],
         "source": {"duration_s": source["duration_s"], "width": source["width"], "height": source["height"], "name": source["name"]},
     }
 
@@ -456,6 +467,14 @@ def patch_clip(cid: str, body: ClipPatch):
                     edits["logo"] = {**brands.clean_logo({**edits["logo"], **v}), "brand": edits["logo"]["brand"]}
                 elif not v:
                     edits["logo"] = None
+            elif k == "studio":
+                lo = clip.get("preview_start") if clip.get("preview_start") is not None else clip["start"]
+                hi = clip.get("preview_end") if clip.get("preview_end") is not None else clip["end"]
+                fonts = captions.FONTS + studio.user_font_families()
+                try:
+                    edits["studio"] = studio.clean_doc(v, max(0.0, lo), min(source["duration_s"], hi), fonts)
+                except ValueError as e:
+                    raise HTTPException(400, str(e))
             elif k in ("deleted", "layout", "crop_x", "hook_text", "facecam"):
                 if k in ("layout", "crop_x", "facecam") and edits.get(k) != v:
                     need_preview = True
@@ -669,6 +688,98 @@ def test_key(name: str):
 
 
 # ------------------------------------------------------------------ brand presets
+
+# ------------------------------------------------------------------ Studio: media, fonts, waveforms, filmstrips
+
+@app.get("/v1/assets")
+def list_assets():
+    return {"assets": studio.list_assets()}
+
+
+@app.post("/v1/assets")
+async def upload_asset(request: Request, name: str):
+    data = await request.body()
+    try:
+        return studio.save_asset(name, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/v1/assets/{aid}/file")
+def asset_file(aid: str):
+    p = studio.asset_path(aid)
+    if p is None:
+        raise HTTPException(404, "File not found.")
+    return FileResponse(p, headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+@app.get("/v1/assets/{aid}/peaks")
+def asset_peaks(aid: str):
+    p = studio.asset_path(aid)
+    if p is None:
+        raise HTTPException(404, "File not found.")
+    return studio.peaks(p, studio.ASSETS / f"{aid}.peaks.json")
+
+
+@app.delete("/v1/assets/{aid}")
+def delete_asset(aid: str):
+    if not studio.delete_asset(aid):
+        raise HTTPException(404, "File not found.")
+    return {"ok": True}
+
+
+@app.get("/v1/fonts")
+def list_fonts():
+    return {"builtin": captions.FONTS, "custom": studio.list_fonts()}
+
+
+@app.post("/v1/fonts")
+async def upload_font(request: Request, name: str):
+    data = await request.body()
+    try:
+        return studio.save_font(name, data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/v1/fonts/{file}")
+def font_file(file: str):
+    p = studio.font_path(file)
+    if p is None:
+        raise HTTPException(404, "Font not found.")
+    return FileResponse(p, media_type="font/otf" if file.endswith(".otf") else "font/ttf",
+                        headers={"Cache-Control": "max-age=86400"})
+
+
+@app.delete("/v1/fonts/{file}")
+def delete_font(file: str):
+    if not studio.delete_font(file):
+        raise HTTPException(404, "Font not found.")
+    return {"ok": True}
+
+
+def _preview_file(cid: str) -> Path:
+    p = CLIPS / cid / "preview.mp4"
+    if not re.fullmatch(r"clip_[0-9a-f]{10}", cid) or not p.exists():
+        raise HTTPException(404, "preview not ready")
+    return p
+
+
+@app.get("/v1/clips/{cid}/peaks")
+def clip_peaks(cid: str):
+    p = _preview_file(cid)
+    return studio.peaks(p, p.parent / "peaks.json")
+
+
+@app.get("/v1/clips/{cid}/filmstrip.jpg")
+def clip_filmstrip(cid: str):
+    p = _preview_file(cid)
+    try:
+        out = studio.filmstrip(p, p.parent / "filmstrip.jpg")
+    except MediaError as e:
+        raise HTTPException(500, str(e))
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
 
 @app.get("/v1/brands")
 def list_brands():
