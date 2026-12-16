@@ -1,34 +1,46 @@
 <div align="center">
 
-<img src="docs/screenshots/clip.gif" width="220" alt="An exported clip: animated word-by-word captions, hook headline and brand logo" />
-
-# AI Clip Maker
+# 🎬 AI Clip Maker
 
 **One long video in. Ranked, captioned, ready-to-post vertical clips out.**
 
 Turn podcasts, interviews and game streams into TikTok, YouTube Shorts and Instagram Reels clips,
-on your own computer, with free AI models and your own API keys.
+on your own computer, with free AI models and your own API keys. Then polish them in a built-in,
+CapCut-style video editor.
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
 ![FFmpeg](https://img.shields.io/badge/FFmpeg-render-007808?logo=ffmpeg&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-server-8A2BE2)
+![Languages](https://img.shields.io/badge/captions-EN%20%7C%20EL-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+
+[Features](#features) · [Studio editor](#studio-a-video-editor-built-in) · [Quick start](#quick-start) · [How it works](#how-it-works) · [MCP](#use-it-from-an-ai-assistant-mcp)
 
 </div>
 
-![Ranked clips with scores, hooks and reasons](docs/screenshots/results.png)
+<table>
+<tr>
+<td width="26%" align="center"><img src="docs/screenshots/clip.gif" width="240" alt="An exported clip: word-by-word captions, hook headline, logo, text layers and a sticker" /><br/><sub><b>An exported clip</b></sub></td>
+<td width="74%" align="center"><img src="docs/screenshots/studio.gif" alt="The Studio editor playing the same clip: timeline with video, captions, text, image and music tracks" /><br/><sub><b>…edited in the Studio</b></sub></td>
+</tr>
+</table>
 
 ## Why
 
 Clipping a 2-hour podcast by hand takes an afternoon. AI Clip Maker watches the whole thing, finds the moments
 that work on their own, scores them like an editor would, reframes them to 9:16, burns in animated captions and
-hands you a posting kit, usually in a few minutes. Everything runs locally; only short text prompts go to the
-AI model you choose (or nothing at all in **Private** mode).
+hands you a posting kit, usually in a few minutes. Want to go further? Open any clip in the **Studio**, a full
+timeline editor, add titles, images, music and your own fonts, and export.
+
+Everything runs locally; only short text prompts go to the AI model you choose (or nothing at all in **Private** mode).
+
+![Ranked clips with scores, hooks and reasons](docs/screenshots/results.png)
 
 ## Features
 
-**Finding the best moments**
+**🔎 Finding the best moments**
 - Transcribes locally with [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (open weights):
   more accurate than Whisper, especially in Greek, and many times faster on a Mac. Whisper (local) and Groq (cloud) remain as options
 - An AI "director" scores every candidate on hook, clarity, payoff, emotion, pacing, value, loop and visual
@@ -38,14 +50,23 @@ AI model you choose (or nothing at all in **Private** mode).
 - Topic search ("find moments about pricing"), clip length presets, 3 / 5 / 10 clips
 - English and Greek, including translated captions
 
-**Editing**
+**🎞️ Studio: a timeline editor**
+- Multi-track timeline with filmstrip thumbnails, audio waveforms, a caption track, snapping, zoom and undo/redo
+- Split, trim, delete, duplicate and **reorder** pieces of the clip; change **speed** per piece (0.25× to 4×)
+- **Text layers** with presets (title, label, callout, neon…): font, size, colour, outline, shadow, background box,
+  alignment, rotation and opacity, dragged and resized right on the video
+- **Images and stickers** (PNG, JPG, WebP, GIF) and **music or sound effects** with volume and fade in/out
+- **Your own fonts**: upload TTF / OTF and use them everywhere, in the preview and burned into the export
+- What you see is what you export: the same FFmpeg renderer draws the final video
+
+**✏️ Quick edit**
 - Live 9:16 preview that matches the export frame for frame
-- Drag and resize captions and the hook headline; 12 fonts, colours, outline or box, word-by-word highlight
+- Drag and resize captions and the hook headline; caption styles, colours, outline or box, word-by-word highlight
 - Colour grade: brightness, contrast, saturation, warmth, tint, sharpen, vignette and one-click looks
 - Transcript editing: cut words, fix typos, trim start and end, remove silences and filler words, punch-ins
 - Smart reframing: follows the active speaker; **stream layout** puts the facecam on top and gameplay below
 
-**Shipping**
+**🚀 Shipping**
 - Export MP4 or MOV up to 4K, loudness-normalised (-14 LUFS), with SRT/ASS captions, cover image, titles,
   hashtags and platform-ready descriptions
 - Select several clips and download them as **one ZIP**
@@ -53,17 +74,43 @@ AI model you choose (or nothing at all in **Private** mode).
 - **Post directly** to YouTube Shorts, TikTok (as a draft) and Instagram Reels with your own developer apps
 - **MCP server**: drive it from Claude Code, Claude Desktop, Cursor or any MCP client ("make 5 clips from this video")
 
+## Studio: a video editor built in
+
+Click **Edit** on any clip to open the Studio.
+
+![The Studio: library on the left, live preview in the middle, inspector on the right, multi-track timeline below](docs/screenshots/studio.png)
+
+| Where | What you can do |
+|---|---|
+| **Library** (left) | Add text from presets, upload images, music and fonts (or drag files onto the window) |
+| **Preview** (middle) | Drag layers to move them, drag the corner to resize, the dot to rotate; centre guides snap |
+| **Inspector** (right) | Every setting of the selected text, image, sound, video piece or caption track |
+| **Timeline** (bottom) | Drag blocks to move them in time, drag edges to trim, drag video pieces to reorder |
+
+| Shortcut | Action |
+|---|---|
+| `Space` | Play / pause |
+| `S` | Split at the playhead |
+| `Delete` | Delete the selection |
+| `⌘D` | Duplicate |
+| `⌘Z` / `⇧⌘Z` | Undo / redo |
+| `←` `→` (with `⇧`) | One frame (one second) |
+| `⌘` + scroll | Zoom the timeline |
+
+Edits save automatically. Uploaded images, sounds and fonts are kept in `data/assets` and `data/fonts` and can be
+reused in every project. **Quick edit** is still there for fast caption and colour tweaks.
+
 ## Screenshots
 
-| Editor with brand logo | Processing |
+| Quick edit | Processing |
 |---|---|
-| ![Clip editor](docs/screenshots/editor.png) | ![Live progress](docs/screenshots/progress.png) |
+| ![Quick edit](docs/screenshots/editor.png) | ![Live progress](docs/screenshots/progress.png) |
 | **New project** | **API keys** |
 | ![New project](docs/screenshots/new-project.png) | ![Settings: API keys](docs/screenshots/settings.png) |
+| **Brand presets** | **AI assistants (MCP)** |
+| ![Brand presets](docs/screenshots/brands.png) | ![Settings: AI assistants](docs/screenshots/assistants.png) |
 
-<p align="center"><img src="docs/screenshots/brands.png" width="70%" alt="Brand presets" /></p>
-
-<sub>Demo footage is a synthetic video made for this README (text-to-speech voice over animated gradients).</sub>
+<sub>Demo footage is a synthetic video made for this README (text-to-speech voice over animated gradients); the music bed and sticker were generated for it too.</sub>
 
 ## Quick start
 
@@ -117,7 +164,7 @@ video ─► probe + audio ─► transcribe (Cohere) ──► candidate window
                                     │                                                         │
               gaming: hype curve (loudness, motion, chat, reactions)              re-cut on word boundaries
                                                                                               │
-       posting kit ◄─ final render (FFmpeg + libass) ◄─ your edits in the live editor ◄─ ranked clips + previews
+       posting kit ◄─ final render (FFmpeg + libass) ◄─ your edits (Studio / quick edit) ◄─ ranked clips + previews
 ```
 
 - **Backend**: FastAPI + SQLite, a resumable job queue, FFmpeg (VideoToolbox on macOS) for previews and renders
@@ -192,10 +239,12 @@ backend/
   app/pipeline/            media, asr, hype, analysis, captions, render, download, runner
   app/keys.py              API keys (Settings page)  ·  brands.py  ·  social.py (posting)
   app/mcp_server.py        MCP server for AI assistants
+  app/studio.py            Studio: timeline doc, uploaded images / sounds / fonts
   config/models.yaml       model IDs and fallback chains
   tests/                   pytest
 frontend/
-  components/              NewProject, JobView, Editor, Player, Settings, Post
+  components/              NewProject, JobView, Editor (quick edit), Player, Settings, Post
+  components/studio/       Studio editor: stage, timeline, panels
   lib/                     API client, colour grade, EN/EL strings
 docs/screenshots/          README images
 data/                      your projects (git-ignored)
