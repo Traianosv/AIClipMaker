@@ -3,6 +3,9 @@ import { createContext, useContext } from "react";
 
 const en = {
   tagline: "One long video in. Ranked, captioned vertical clips out.",
+  needFile: "Choose a video to start.", needPath: "Enter the path of a video to start.", needUrl: "Paste a YouTube link to start.",
+  needRights: "Tick the permission box above to continue.", discarded: "Discarded",
+  removeKeyConfirm: "Remove the {name} key from this computer? You will need to paste it again to use it.",
   newProject: "New project",
   dropHere: "Drop a video here, or click to choose",
   dropHint: "MP4, MOV, MKV or WebM · up to 10 GB · 3 h (streams 6 h)",
@@ -130,6 +133,9 @@ const en = {
 
 const el: typeof en = {
   tagline: "Ένα μεγάλο βίντεο μπαίνει. Βγαίνουν κάθετα κλιπ με βαθμολογία και υπότιτλους.",
+  needFile: "Διάλεξε ένα βίντεο για να ξεκινήσεις.", needPath: "Γράψε τη διαδρομή ενός βίντεο για να ξεκινήσεις.", needUrl: "Επικόλλησε έναν σύνδεσμο YouTube για να ξεκινήσεις.",
+  needRights: "Τσέκαρε το κουτάκι της άδειας πιο πάνω για να συνεχίσεις.", discarded: "Απορρίφθηκε",
+  removeKeyConfirm: "Να αφαιρεθεί το κλειδί {name} από αυτόν τον υπολογιστή; Θα χρειαστεί να το επικολλήσεις ξανά για να το χρησιμοποιήσεις.",
   newProject: "Νέο project",
   dropHere: "Σύρε εδώ ένα βίντεο ή κάνε κλικ για επιλογή",
   dropHint: "MP4, MOV, MKV ή WebM · έως 10 GB · 3 ώρες (streams 6 ώρες)",

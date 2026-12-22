@@ -243,11 +243,36 @@ Return STRICT JSON only, no prose, no code fences:
 One object per candidate, every candidate included."""
 
 
+def score_all(finalists: list[dict], ask) -> tuple[list[DirectorClip], str]:
+    """Models sometimes stop early and score only part of a long list. Ask again for the ones left out, so no
+    candidate is dropped unseen. ask(part) -> (clips, model)."""
+    left = {c["id"]: c for c in finalists}
+    out: list[DirectorClip] = []
+    model = ""
+    for attempt in range(5):         # a partial answer is quick (about 5 clips in 9 s)
+        before = len(out)
+        try:
+            clips, m = ask(list(left.values()))
+        except llm.LLMError as e:
+            if not out:
+                raise
+            log.warning("director: %d candidates left unscored: %s", len(left), e)
+            break
+        model = model or m
+        for c in clips:
+            if left.pop(c.clip_id, None) is not None:
+                out.append(c)
+        if not left or len(out) == before:
+            break
+        log.warning("director scored %d of %d candidates (request %d)", len(out), len(finalists), attempt + 1)
+    return out, model
+
+
 def director(finalists: list[dict], sents: list[dict], words: list[dict], energy: dict, visuals: dict,
              lang: str, caption_lang: str, preset: str, topic: str | None, private: bool) -> tuple[list[DirectorClip], str]:
     cfg = LENGTH_PRESETS.get(preset, LENGTH_PRESETS["standard"])
     names = {"el": "Greek", "en": "English"}
-    blocks = []
+    blocks: dict[str, str] = {}
     for c in finalists:
         n_words = sents[c["e"]]["i1"] - sents[c["s"]]["i0"] + 1
         dur = c["end"] - c["start"]
@@ -256,7 +281,7 @@ def director(finalists: list[dict], sents: list[dict], words: list[dict], energy
         before = sents[c["s"] - 1]["text"][-220:] if c["s"] > 0 else "(start of video)"
         after = sents[c["e"] + 1]["text"][:220] if c["e"] + 1 < len(sents) else "(end of video)"
         lines = [f'[{sents[k]["start"]:.2f}-{sents[k]["end"]:.2f}] {sents[k]["text"]}' for k in range(c["s"], c["e"] + 1)]
-        blocks.append(
+        blocks[c["id"]] = (
             f'### {c["id"]}  ({c["start"]:.2f}-{c["end"]:.2f}, {dur:.1f}s)\n'
             f"context before: {before}\n" + "\n".join(lines) + f"\ncontext after: {after}\n"
             f"signals: words_per_sec={n_words / max(dur, 1):.1f}, longest_pause={max(gaps, default=0):.1f}s, "
@@ -264,16 +289,19 @@ def director(finalists: list[dict], sents: list[dict], words: list[dict], energy
             f"energy_mean_z={energy_between(energy, c['start'], c['end'])}, "
             f"face_ratio={vis.get('face_ratio', 'n/a')}, sharpness={vis.get('sharpness', 'n/a')}"
         )
-    user = (
+    head = (
         f"Spoken language: {names.get(lang, lang)}. Write hook_line, suggested_title, on_screen_hook_text and hashtags in "
         f"{names.get(caption_lang, caption_lang)} (correct, natural {names.get(caption_lang, caption_lang)}); keywords stay in the spoken language exactly as transcribed.\n"
         f"Allowed clip length: {max(HARD_MIN_S, cfg['min']):.0f}-{cfg['max']:.0f}s"
         + (f" (up to {cfg['soft_max']}s only when the payoff lands late and pacing >= 70)" if cfg.get("soft_max") else "") + ".\n"
         + (f"The user asked for moments about: {topic}. Penalise 'value' for off-topic clips.\n" if topic else "")
-        + f"\n{len(finalists)} candidates:\n\n" + "\n\n".join(blocks)
     )
-    out, model = llm.call_json("director", DIRECTOR_SYSTEM, user, DirectorOut, private=private, max_tokens=32000, timeout=900)
-    return out.clips, model
+
+    def ask(part: list[dict]) -> tuple[list[DirectorClip], str]:
+        user = head + f"\n{len(part)} candidates:\n\n" + "\n\n".join(blocks[c["id"]] for c in part)
+        out, model = llm.call_json("director", DIRECTOR_SYSTEM, user, DirectorOut, private=private, max_tokens=32000, timeout=900)
+        return out.clips, model
+    return score_all(finalists, ask)
 
 
 def heuristic_director(finalists: list[dict]) -> list[DirectorClip]:
@@ -445,24 +473,27 @@ def director_gaming(finalists: list[dict], words: list[dict], hype_data: dict, l
     cfg = LENGTH_PRESETS.get(preset, LENGTH_PRESETS["standard"])
     names = {"el": "Greek", "en": "English"}
     parts = hype_data.get("parts") or {}
-    blocks = []
+    blocks: dict[str, str] = {}
     for c in finalists:
         ws = [w for w in words if c["start"] - 0.05 <= w["start"] and w["end"] <= c["end"] + 0.05]
         lines = [f'[{s["start"]:.1f}-{s["end"]:.1f}] {s["text"]}' for s in split_sentences(ws)] if ws else ["(no speech)"]
         t = int(c["peak"])
         sig = ", ".join(f"{k}={_at(parts.get(k), t)}" for k in ("loud", "motion", "chat", "react") if parts.get(k))
-        blocks.append(f'### {c["id"]}  ({c["start"]:.1f}-{c["end"]:.1f}, {c["end"] - c["start"]:.1f}s, hype peak at {c["peak"]}s)\n'
+        blocks[c["id"]] = (f'### {c["id"]}  ({c["start"]:.1f}-{c["end"]:.1f}, {c["end"] - c["start"]:.1f}s, hype peak at {c["peak"]}s)\n'
                       + "\n".join(lines) + f"\nsignals at peak (robust z, 0 = normal, 3+ = big spike): hype={c['hype']}, {sig}, "
                       f"words_per_sec={len(ws) / max(1.0, c['end'] - c['start']):.1f}")
-    user = (
+    head = (
         f"Spoken language: {names.get(lang, lang)}. Write hook_line, suggested_title, on_screen_hook_text and hashtags in "
         f"{names.get(caption_lang, caption_lang)}; keywords stay in the spoken language exactly as transcribed.\n"
         f"Allowed clip length: {max(HARD_MIN_S, cfg['min']):.0f}-{cfg.get('soft_max', cfg['max']):.0f}s.\n"
         + (f"The user wants moments about: {topic}. Penalise 'value' for off-topic clips.\n" if topic else "")
-        + f"\n{len(finalists)} candidates:\n\n" + "\n\n".join(blocks)
     )
-    out, model = llm.call_json("director", DIRECTOR_SYSTEM_GAMING, user, DirectorOut, private=private, max_tokens=32000, timeout=900)
-    return out.clips, model
+
+    def ask(part: list[dict]) -> tuple[list[DirectorClip], str]:
+        user = head + f"\n{len(part)} candidates:\n\n" + "\n\n".join(blocks[c["id"]] for c in part)
+        out, model = llm.call_json("director", DIRECTOR_SYSTEM_GAMING, user, DirectorOut, private=private, max_tokens=32000, timeout=900)
+        return out.clips, model
+    return score_all(finalists, ask)
 
 
 def recut_time(d: DirectorClip, cand: dict, words: list[dict], preset: str, duration: float) -> tuple[float, float]:

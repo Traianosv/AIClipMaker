@@ -45,11 +45,11 @@ function KeyRow({ k, onSaved }: { k: KeyInfo; onSaved: (list: KeyInfo[]) => void
       </div>
       {k.help && <p className="text-xs text-mute">{k.help} <a className="text-accent underline" href={k.url} target="_blank" rel="noreferrer">{t("getKey")} ↗</a></p>}
       <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (value.trim()) save(value.trim()); }}>
-        <input className="field min-w-0 flex-1 font-mono text-sm" type="password" autoComplete="off" spellCheck={false}
+        <input className="field min-w-0 basis-full font-mono text-sm sm:flex-1 sm:basis-0" type="password" autoComplete="off" spellCheck={false}
           placeholder={t("pasteKey")} value={value} onChange={(e) => setValue(e.target.value)} aria-label={k.label} />
         <button className="btn btn-primary" type="submit" disabled={busy || !value.trim()}>{t("save")}</button>
         {k.set && <button className="btn" type="button" disabled={busy} onClick={test}>{t("test")}</button>}
-        {k.set && <button className="btn btn-ghost text-mute" type="button" disabled={busy} onClick={() => save(null)}>{t("remove")}</button>}
+        {k.set && <button className="btn btn-ghost text-mute" type="button" disabled={busy} onClick={() => { if (window.confirm(t("removeKeyConfirm").replace("{name}", k.label))) save(null); }}>{t("remove")}</button>}
       </form>
       {busy && <p className="text-xs text-mute">…</p>}
       {msg && <p className={`text-xs ${msg.ok ? "text-good" : "text-bad"}`}>{msg.text}</p>}

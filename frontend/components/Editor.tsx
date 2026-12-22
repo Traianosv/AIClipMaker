@@ -4,6 +4,7 @@ import { Adjust, api, API, Brand, Clip, ExportOptions, fmtTime, Logo, Style, Wor
 import { ADJUST_SLIDERS, AdjustKey, GradeFilter, LOOKS } from "@/lib/grade";
 import { TKey, useT } from "@/lib/i18n";
 import { go } from "./App";
+import Icon from "./Icons";
 import { ExportButton, ScoreBadge } from "./JobView";
 import { Seg, STYLE_OPTIONS } from "./NewProject";
 import Player, { Target } from "./Player";
@@ -296,14 +297,14 @@ export default function Editor({ id }: { id: string }) {
             <h1 className="truncate text-xl font-bold">{clip.meta.title}</h1>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          <button className="btn btn-primary text-xs" onClick={() => go(`/studio/${clip.id}`)}>🎬 {t("stOpen")}</button>
-          <p className="text-xs text-mute tabular-nums" aria-live="polite">
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="btn btn-primary text-xs" onClick={() => go(`/studio/${clip.id}`)}><Icon name="film" /> {t("stOpen")}</button>
+          <p className="order-last text-xs text-mute tabular-nums sm:order-none" aria-live="polite">
             {saving ? "…" : ""} {fmtTime(clip.start)}–{fmtTime(clip.end)} · {t("sourceLen")} {(clip.end - clip.start).toFixed(1)}s → {t("outLen")} {clip.out_duration_s.toFixed(1)}s
           </p>
           <div className="seg">
-            <button type="button" onClick={undo} disabled={!past.length} title={`${t("undo")} (⌘Z)`} aria-label={t("undo")}>↶</button>
-            <button type="button" onClick={redo} disabled={!future.length} title={`${t("redo")} (⇧⌘Z)`} aria-label={t("redo")}>↷</button>
+            <button type="button" onClick={undo} disabled={!past.length} title={`${t("undo")} (⌘Z)`} aria-label={t("undo")}><Icon name="undo" /></button>
+            <button type="button" onClick={redo} disabled={!future.length} title={`${t("redo")} (⇧⌘Z)`} aria-label={t("redo")}><Icon name="redo" /></button>
           </div>
         </div>
       </div>

@@ -5,6 +5,7 @@ import json
 import subprocess
 import wave
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -346,11 +347,36 @@ def analyse_visual(src: str | Path, start: float, end: float, fps: float = 8.0, 
     }
 
 
-def quick_visual(src: str | Path, start: float, end: float) -> dict:
-    """Cheap visual signal for the director: 4 frames across the window."""
-    dur = max(0.5, end - start)
-    v = analyse_visual(src, start, end, fps=max(0.05, 4 / dur), precise_cuts=False, speaker=False)
-    return {"face_ratio": v["face_ratio"], "sharpness": v["sharpness"]}
+QUICK_WORKERS = 4
+
+
+def quick_visuals(src: str | Path, windows: dict[str, tuple[float, float]], progress=lambda p: None) -> dict[str, dict]:
+    """Cheap visual signals for the director: 4 frames across each window. Every frame is fetched with its own
+    seek, so a 40 s window costs 4 decoded frames instead of 40 s of video."""
+    import cv2
+    info = probe(src)
+    w, h = 480, int(round(480 * info["height"] / info["width"] / 2) * 2)
+
+    def frame(t: float) -> np.ndarray | None:
+        out = run([FFMPEG, "-v", "error", "-ss", f"{max(0.0, t):.3f}", "-i", str(src), "-an", "-frames:v", "1",
+                   "-vf", f"scale={w}:{h}", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]).stdout
+        return np.frombuffer(out, dtype=np.uint8).reshape(h, w, 3) if len(out) == w * h * 3 else None
+
+    def one(win: tuple[float, float]) -> dict:
+        a, b = win
+        frames = [f for f in (frame(a + (b - a) * (k + 0.5) / 4) for k in range(4)) if f is not None]
+        if not frames:
+            return {"face_ratio": 0.0, "sharpness": 0.0}
+        sharp = [cv2.Laplacian(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var() for f in frames]
+        return {"face_ratio": round(sum(bool(_faces(f)) for f in frames) / len(frames), 2),
+                "sharpness": round(float(np.median(sharp)), 1)}
+
+    out: dict[str, dict] = {}
+    with ThreadPoolExecutor(QUICK_WORKERS) as pool:
+        for n, (key, vis) in enumerate(zip(windows, pool.map(one, windows.values())), 1):
+            out[key] = vis
+            progress(n / len(windows))
+    return out
 
 
 def grab_frame(src: str | Path, t: float, out: Path, width: int | None = None) -> None:

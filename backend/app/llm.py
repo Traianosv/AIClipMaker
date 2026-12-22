@@ -33,6 +33,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class Truncated(LLMError):
+    """The model hit max_tokens before finishing its answer (usually by thinking for too long)."""
+
+
 _status = threading.local()
 
 
@@ -64,6 +68,22 @@ def _extract_json(text: str) -> str:
         return text
     end = max(text.rfind("}"), text.rfind("]"))
     return text[start : end + 1]
+
+
+def _parse(raw: str, schema: Type[T]) -> T:
+    """Validate a JSON answer. Models asked for {"items": [...]} sometimes return the bare list, or the object inside
+    a one-item list; both hold everything we need, so accept them instead of paying for a second request."""
+    text = _extract_json(raw)
+    if text.startswith("[") and len(schema.model_fields) == 1:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        name = next(iter(schema.model_fields))
+        if isinstance(data, list):
+            wrapped = len(data) == 1 and isinstance(data[0], dict) and name in data[0]
+            return schema.model_validate(data[0] if wrapped else {name: data})
+    return schema.model_validate_json(text)
 
 
 def _redact(s: str) -> str:
@@ -121,7 +141,7 @@ def _chat(provider: dict, model: str, messages: list[dict], max_tokens: int, tim
         headers = {"Authorization": f"Bearer {key}"}
         model = model.split(":", 1)[1]
         attempts = 1
-        timeout = min(timeout, 180)
+        timeout = min(timeout, 120)      # a full director answer takes 30-60 s; past this the model is stuck
         extra = {"response_format": {"type": "json_object"}}
         if provider.get("gemini_reasoning"):
             extra["reasoning_effort"] = provider["gemini_reasoning"]
@@ -139,9 +159,12 @@ def _chat(provider: dict, model: str, messages: list[dict], max_tokens: int, tim
     payload = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": 0.3, **extra}
     data = _post_with_backoff(url, headers, payload, timeout, attempts=attempts)
     try:
-        content = data["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError):
+        choice = data["choices"][0]
+        content = choice["message"].get("content")
+    except (KeyError, IndexError, TypeError, AttributeError):
         raise LLMError(f"unexpected response shape: {str(data)[:300]}")
+    if choice.get("finish_reason") == "length":
+        raise Truncated(f"answer cut off at {max_tokens} tokens")
     if not content:
         raise LLMError("empty response")
     return content
@@ -160,11 +183,15 @@ def call_json(role: str, system: str, user: str, schema: Type[T], *, private: bo
             try:
                 raw = _chat(provider, model, messages, max_tokens, timeout)
             except LLMError as e:
+                if isinstance(e, Truncated) and model.startswith("gemini:") and provider.get("gemini_reasoning") != "low":
+                    log.warning("LLM role=%s model=%s cut off, retrying with less thinking", role, model)
+                    provider = {**provider, "gemini_reasoning": "low"}
+                    continue
                 errors.append(f"{model}: {e}")
                 log.warning("LLM role=%s model=%s failed: %s", role, model, e)
                 break
             try:
-                obj = schema.model_validate_json(_extract_json(raw))
+                obj = _parse(raw, schema)
                 log.info("LLM role=%s model=%s ok (%d chars)", role, model, len(raw))
                 return obj, model
             except ValidationError as e:

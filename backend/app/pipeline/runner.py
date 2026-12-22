@@ -258,11 +258,8 @@ class JobRun:
             caption_lang = lang
 
         def _director(p):
-            visuals = {}
-            for n, c in enumerate(finalists):
-                visuals[c["id"]] = media.quick_visual(source["path"], c["start"], c["end"])
-                p(0.3 * (n + 1) / len(finalists))
-            self.estimate_from("director", 0.3, 60)
+            visuals = media.quick_visuals(source["path"], {c["id"]: (c["start"], c["end"]) for c in finalists}, lambda x: p(0.1 * x))
+            self.estimate_from("director", 0.1, 60)
             try:
                 clips, model = analysis.director(finalists, sents, words, energy, visuals, lang, caption_lang, preset, o.get("topic"), private)
             except llm.LLMError as e:

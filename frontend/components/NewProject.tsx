@@ -60,11 +60,26 @@ export default function NewProject() {
     }
   }
 
+  // the last choices are the best defaults for the next video
+  useEffect(() => {
+    try {
+      const s = JSON.parse(localStorage.getItem("newProject") ?? "{}");
+      if (s.content === "talk" || s.content === "gaming") setContent(s.content);
+      if (["auto", "en", "el"].includes(s.language)) setLanguage(s.language);
+      if (["source", "en", "el"].includes(s.captionLang)) setCaptionLang(s.captionLang);
+      if (["punchy", "standard", "story", "auto"].includes(s.preset)) setPreset(s.preset);
+      if ([3, 5, 10].includes(s.count)) setCount(s.count);
+      if (STYLE_OPTIONS.some(([v]) => v === s.style)) setStyle(s.style);
+      if (typeof s.priv === "boolean") setPriv(s.priv);
+    } catch {}
+  }, []);
+
   const hasInput = mode === "file" ? !!file : mode === "path" ? path.trim().length > 2 : url.trim().length > 10;
 
   async function submit() {
     setBusy(true);
     setError("");
+    try { localStorage.setItem("newProject", JSON.stringify({ content, language, captionLang, preset, count, style, priv })); } catch {}
     try {
       const body: Record<string, unknown> = { rights_attested: rights };
       if (mode === "file" && file) {
@@ -137,18 +152,18 @@ export default function NewProject() {
           {content === "gaming" && <p className="mt-1.5 text-xs text-mute">{t("gamingHint")}</p>}
         </div>
 
-        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+        <div className="mt-5 grid gap-x-4 gap-y-5 sm:grid-cols-2">
           <div><div className="label mb-1.5">{t("spoken")}</div>
             <Seg label={t("spoken")} value={language} onChange={setLanguage} options={[["auto", t("auto")], ["en", t("english")], ["el", t("greek")]]} /></div>
           <div><div className="label mb-1.5">{t("captionLang")}</div>
             <Seg label={t("captionLang")} value={captionLang} onChange={setCaptionLang} options={[["source", t("sameAsSpoken")], ["en", t("english")], ["el", t("greek")]]} /></div>
-          <div><div className="label mb-1.5">{t("length")}</div>
+          <div className="sm:col-span-2"><div className="label mb-1.5">{t("length")}</div>
             <Seg label={t("length")} value={preset} onChange={setPreset} options={[["punchy", t("punchy")], ["standard", t("standard")], ["story", t("story")], ["auto", t("autoLen")]]} /></div>
-          <div><div className="label mb-1.5">{t("count")}</div>
-            <Seg label={t("count")} value={count} onChange={setCount} options={[[3, "3"], [5, "5"], [10, "10"]]} /></div>
           <div><div className="label mb-1.5">{t("style")}</div>
             <Seg label={t("style")} value={style} onChange={setStyle} options={STYLE_OPTIONS} /></div>
-          <label className="block"><span className="label">{t("topic")}</span>
+          <div><div className="label mb-1.5">{t("count")}</div>
+            <Seg label={t("count")} value={count} onChange={setCount} options={[[3, "3"], [5, "5"], [10, "10"]]} /></div>
+          <label className="block sm:col-span-2"><span className="label">{t("topic")}</span>
             <input className="field mt-1.5" placeholder={t("topicPh")} value={topic} onChange={(e) => setTopic(e.target.value)} /></label>
         </div>
 
@@ -162,6 +177,9 @@ export default function NewProject() {
         <button className="btn btn-primary mt-5 w-full py-3 text-base" disabled={busy || !rights || !hasInput} onClick={submit}>
           {busy && progress !== null && progress < 1 ? `${t("uploading")} ${Math.round(progress * 100)}%` : t("generate")}
         </button>
+        {!busy && (!hasInput || !rights) && (
+          <p className="mt-2 text-center text-xs text-mute">{!hasInput ? t(mode === "file" ? "needFile" : mode === "path" ? "needPath" : "needUrl") : t("needRights")}</p>
+        )}
         {busy && progress !== null && (
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-panel2"><div className="h-full bg-accent transition-all" style={{ width: `${progress * 100}%` }} /></div>
         )}
@@ -178,7 +196,7 @@ export default function NewProject() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{j.source.name}</span>
                     <span className="block text-xs text-mute">
-                      {new Date(j.created_at * 1000).toLocaleString()} {j.source.duration_s ? `· ${fmtTime(j.source.duration_s)}` : ""}
+                      {new Date(j.created_at * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} {j.source.duration_s ? `· ${fmtTime(j.source.duration_s)}` : ""}
                       {j.status !== "done" ? ` · ${j.status === "failed" ? t("failed") : t(("st_" + j.stage) as TKey) || j.stage}` : ""}
                       {j.disk_bytes ? ` · ${fmtBytes(j.disk_bytes)}` : ""}
                     </span>

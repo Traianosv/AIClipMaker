@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { API, api, Clip, ExportOptions, fmtTime, Job, Render, Scores } from "@/lib/api";
 import { TKey, useT } from "@/lib/i18n";
 import { go } from "./App";
+import Icon from "./Icons";
 import Player from "./Player";
 
 const CRITERIA: [keyof Scores, TKey, number][] = [
@@ -66,7 +67,7 @@ export function ExportButton({ clip, onChange, big = false, options }: { clip: C
   };
   const active = render && ["queued", "rendering"].includes(render.status);
   const done = render?.status === "done" && !stale;
-  const cls = big ? "btn w-full py-2.5" : "btn";
+  const cls = big ? "btn w-full py-2.5" : "btn flex-1";
 
   return (
     <div className={big ? "space-y-2" : "contents"}>
@@ -89,7 +90,7 @@ export function ExportButton({ clip, onChange, big = false, options }: { clip: C
 }
 
 function ClipCard({ id, onGone, refreshKey, checked, onCheck }: {
-  id: string; onGone: () => void; refreshKey: string; checked?: boolean; onCheck?: (v: boolean) => void;
+  id: string; onGone: (clip: Clip) => void; refreshKey: string; checked?: boolean; onCheck?: (v: boolean) => void;
 }) {
   const t = useT();
   const [clip, setClip] = useState<Clip | null>(null);
@@ -133,7 +134,7 @@ function ClipCard({ id, onGone, refreshKey, checked, onCheck }: {
       </div>
       <div className="flex flex-1 flex-col gap-2.5 p-4">
         <h3 className="text-[15px] font-bold leading-snug">{m.title}</h3>
-        {m.hook_line && <p className="text-sm text-mute"><span className="label mr-1.5">{t("hook")}</span>“{m.hook_line}”</p>}
+        {m.hook_line && <p className="line-clamp-3 text-sm text-mute" title={m.hook_line}><span className="label mr-1.5">{t("hook")}</span>“{m.hook_line}”</p>}
         {!m.raw && <p className="text-sm"><span className="label mr-1.5">{t("why")}</span>{m.why}</p>}
         {m.risks?.length > 0 && (
           <ul className="space-y-1 text-xs text-warn">{m.risks.map((r, i) => <li key={i} className="flex gap-1.5"><span aria-hidden>▲</span><span>{r}</span></li>)}</ul>
@@ -141,14 +142,16 @@ function ClipCard({ id, onGone, refreshKey, checked, onCheck }: {
         {clip.out_duration_s > 60 && <p className="text-xs text-warn">▲ {t("musicWarn")}</p>}
         <p className="text-xs text-mute">{(m.hashtags ?? []).join(" ")}</p>
         <div className="mt-auto flex flex-wrap gap-2 pt-2">
-          <button className="btn btn-primary" onClick={() => go(`/studio/${clip.id}`)}>{t("edit")}</button>
-          <button className="btn" onClick={() => go(`/clips/${clip.id}`)}>{t("stQuickEdit")}</button>
+          <button className="btn btn-primary flex-1" onClick={() => go(`/studio/${clip.id}`)}>{t("edit")}</button>
           <ExportButton clip={clip} onChange={load} />
-          {!m.raw && <button className="btn btn-ghost" disabled={busy} onClick={async () => {
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5 border-t border-line pt-3">
+          <button className="link" onClick={() => go(`/clips/${clip.id}`)}>{t("stQuickEdit")}</button>
+          {!m.raw && <button className="link" disabled={busy} onClick={async () => {
             setBusy(true);
             try { const j = await api<Job>(`/v1/clips/${clip.id}/more-like-this`, { method: "POST" }); go(`/jobs/${j.id}`); } finally { setBusy(false); }
           }}>{t("more")}</button>}
-          <button className="btn btn-ghost text-mute" onClick={async () => { await api(`/v1/clips/${clip.id}`, { method: "PATCH", json: { status: "discarded" } }); onGone(); }}>{t("discard")}</button>
+          <button className="link ml-auto" onClick={async () => { await api(`/v1/clips/${clip.id}`, { method: "PATCH", json: { status: "discarded" } }); onGone(clip); }}>{t("discard")}</button>
         </div>
       </div>
     </article>
@@ -246,6 +249,7 @@ export default function JobView({ id }: { id: string }) {
   const [tick, setTick] = useState(0);
   const [now, setNow] = useState(() => Date.now() / 1000);
   const [chosen, setChosen] = useState<Set<string> | null>(null);     // null = not selecting
+  const [discarded, setDiscarded] = useState<Clip | null>(null);
   const isRunning = !!job && (job.status === "queued" || job.status === "running");
 
   // a 1 s clock for the elapsed / time-left labels, and the % in the browser tab title
@@ -264,19 +268,34 @@ export default function JobView({ id }: { id: string }) {
     api<{ id: string; preview_status: string }[]>(`/v1/jobs/${id}/clips`).then(setClips).catch(() => {});
   }, [id]);
 
+  useEffect(() => {          // the Undo offer goes away on its own
+    if (!discarded) return;
+    const timer = setTimeout(() => setDiscarded(null), 10000);
+    return () => clearTimeout(timer);
+  }, [discarded]);
+
   useEffect(() => { setJob(null); setClips([]); }, [id]);   // never show the previous project's progress
   useEffect(() => {
-    api<Job>(`/v1/jobs/${id}`).then(setJob).catch((e) => setError(e.message));
+    api<Job>(`/v1/jobs/${id}`).then(setJob).catch((e) => { setError(e.message); stop(); });
     loadClips();
-    const es = new EventSource(`${API}/v1/jobs/${id}/events`);
-    es.onmessage = (ev) => {
-      const data = JSON.parse(ev.data);
-      setJob(data.job);
-      loadClips();
-      if (["done", "failed", "needs_file"].includes(data.job.status)) es.close();
+    let es: EventSource;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    let seen = "";
+    const listen = () => {
+      es = new EventSource(`${API}/v1/jobs/${id}/events`);
+      es.onmessage = (ev) => {
+        const data = JSON.parse(ev.data);
+        setJob(data.job);
+        const now = JSON.stringify(data.clips);      // the feed ticks every second; the clips change rarely
+        if (now !== seen) { seen = now; loadClips(); }
+        if (["done", "failed", "needs_file"].includes(data.job.status)) es.close();
+      };
+      // backend restarted or the Mac slept: reconnect, so the progress never freezes
+      es.onerror = () => { es.close(); again = setTimeout(listen, 2000); };
     };
-    es.onerror = () => es.close();
-    return () => es.close();
+    listen();
+    const stop = () => { es.close(); clearTimeout(again); };
+    return stop;
   }, [id, loadClips, tick]);
 
   if (error) return <p role="alert" className="card p-5 text-bad">{error}</p>;
@@ -299,7 +318,7 @@ export default function JobView({ id }: { id: string }) {
           </p>
         </div>
         {job.status === "done" && clips.length > 0 && !chosen && (
-          <button className="btn" onClick={() => setChosen(new Set(clips.filter((c) => c.preview_status === "ready").map((c) => c.id)))}>☑ {t("selectClips")} · ↓ ZIP</button>
+          <button className="btn" onClick={() => setChosen(new Set(clips.filter((c) => c.preview_status === "ready").map((c) => c.id)))}><Icon name="check" /> {t("selectClips")} · ZIP</button>
         )}
       </div>
 
@@ -374,9 +393,19 @@ export default function JobView({ id }: { id: string }) {
       )}
       {clips.length > 0 && (
         <section className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {clips.map((c) => <ClipCard key={c.id} id={c.id} refreshKey={c.preview_status} onGone={loadClips}
+          {clips.map((c) => <ClipCard key={c.id} id={c.id} refreshKey={c.preview_status} onGone={(gone) => { setDiscarded(gone); loadClips(); }}
             checked={chosen?.has(c.id)} onCheck={chosen ? (v) => setChosen((s) => { const n = new Set(s); if (v) n.add(c.id); else n.delete(c.id); return n; }) : undefined} />)}
         </section>
+      )}
+
+      {discarded && (
+        <div role="status" className="fixed inset-x-4 bottom-5 z-40 mx-auto flex max-w-md items-center gap-3 rounded-xl border border-line bg-panel2 py-2.5 pl-4 pr-2.5 text-sm shadow-2xl">
+          <span className="min-w-0 flex-1 truncate">{t("discarded")}: {discarded.meta.title}</span>
+          <button className="btn py-1.5" onClick={async () => {
+            await api(`/v1/clips/${discarded.id}`, { method: "PATCH", json: { status: "active" } }).catch((e) => setError(e.message));
+            setDiscarded(null); loadClips();
+          }}><Icon name="undo" /> {t("undo")}</button>
+        </div>
       )}
     </div>
   );

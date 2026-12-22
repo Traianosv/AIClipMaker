@@ -4,6 +4,7 @@ import { api, Asset, Clip, ExportOptions, Peaks, TextLayer } from "@/lib/api";
 import { useFonts } from "@/lib/fonts";
 import { useT } from "@/lib/i18n";
 import { go } from "../App";
+import Icon from "../Icons";
 import { ExportButton } from "../JobView";
 import { LayoutPanel, SourceView } from "./LayoutEditor";
 import { Inspector, LibTab, Library } from "./Panels";
@@ -267,15 +268,15 @@ export default function Studio({ id }: { id: string }) {
     <div className="fixed inset-0 z-50 flex flex-col bg-bg text-ink">
       {/* top bar */}
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-panel px-3">
-        <button type="button" className="text-sm text-mute hover:text-ink" onClick={async () => { await flush(); go(`/jobs/${clip.job_id}`); }}>← {t("results")}</button>
+        <button type="button" aria-label={t("results")} className="shrink-0 text-sm text-mute hover:text-ink" onClick={async () => { await flush(); go(`/jobs/${clip.job_id}`); }}>← <span className="hidden sm:inline">{t("results")}</span></button>
         <span className="hidden h-5 w-px bg-line sm:block" />
         <h1 className="min-w-0 flex-1 truncate text-sm font-bold">{clip.meta.title}</h1>
-        <span className="text-xs text-mute" aria-live="polite">
+        <span className="hidden shrink-0 text-xs text-mute sm:inline" aria-live="polite">
           {save === "saving" || save === "pending" ? t("stSaving") : save === "error" ? <span className="text-bad">{t("stSaveFailed")}</span> : `✓ ${t("stSaved")}`}
         </span>
         <div className="seg">
-          <button type="button" onClick={undo} disabled={!past.length} title={`${t("undo")} (⌘Z)`} aria-label={t("undo")}>↶</button>
-          <button type="button" onClick={redo} disabled={!future.length} title={`${t("redo")} (⇧⌘Z)`} aria-label={t("redo")}>↷</button>
+          <button type="button" onClick={undo} disabled={!past.length} title={`${t("undo")} (⌘Z)`} aria-label={t("undo")}><Icon name="undo" /></button>
+          <button type="button" onClick={redo} disabled={!future.length} title={`${t("redo")} (⇧⌘Z)`} aria-label={t("redo")}><Icon name="redo" /></button>
         </div>
         <button type="button" className="btn hidden px-3 py-1.5 text-xs md:inline-flex" onClick={async () => { await flush(); go(`/clips/${clip.id}`); }}>
           {t("stQuickEdit")}
@@ -315,22 +316,22 @@ export default function Studio({ id }: { id: string }) {
 
       {/* timeline */}
       <section className="flex h-[36vh] min-h-[220px] shrink-0 flex-col border-t border-line bg-panel" aria-label={t("stTimeline")}>
-        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-line px-3">
-          <button type="button" className="btn h-8 w-8 p-0" onClick={() => setPlaying(!playing)} aria-label={playing ? t("stPause") : t("stPlay")} title="Space">
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line px-3">
+          <button type="button" className="btn h-8 w-8 shrink-0 p-0" onClick={() => setPlaying(!playing)} aria-label={playing ? t("stPause") : t("stPlay")} title="Space">
             {playing ? "❚❚" : "▶"}
           </button>
-          <span className="w-32 font-mono text-xs tabular-nums text-mute">{fmt(T)} / {fmt(total)}</span>
-          <span className="h-5 w-px bg-line" />
-          <button type="button" className="btn px-2.5 py-1 text-xs" onClick={split} title="S">✂ {t("stSplit")}</button>
-          <button type="button" className="btn px-2.5 py-1 text-xs" onClick={duplicate} disabled={!sel || sel.kind === "caption"} title="⌘D">⧉</button>
-          <button type="button" className="btn px-2.5 py-1 text-xs" onClick={remove} disabled={!sel || sel.kind === "caption"} title="Delete" aria-label={t("delete")}>🗑</button>
-          <span className="text-xs text-mute lg:hidden">{t("stWideScreen")}</span>
+          <span className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-mute">{fmt(T)} / {fmt(total)}</span>
+          <span className="hidden h-5 w-px bg-line sm:block" />
+          <button type="button" className="btn h-8 px-2.5 py-0 text-xs" onClick={split} title="S" aria-label={t("stSplit")}><Icon name="split" /><span className="hidden sm:inline">{t("stSplit")}</span></button>
+          <button type="button" className="btn h-8 px-2.5 py-0 text-xs" onClick={duplicate} disabled={!sel || sel.kind === "caption"} title="⌘D" aria-label={t("stDuplicate")}><Icon name="copy" /></button>
+          <button type="button" className="btn h-8 px-2.5 py-0 text-xs" onClick={remove} disabled={!sel || sel.kind === "caption"} title="Delete" aria-label={t("delete")}><Icon name="trash" /></button>
+          <span className="hidden text-xs text-mute sm:inline lg:hidden">{t("stWideScreen")}</span>
           <div className="ml-auto flex items-center gap-2">
-            <button type="button" aria-pressed={snap} onClick={() => setSnap(!snap)} title={t("stSnap")}
-              className={`rounded-md border px-2 py-1 text-xs ${snap ? "border-accent text-accent" : "border-line text-mute"}`}>🧲 {t("stSnap")}</button>
-            <button type="button" className="btn px-2 py-1 text-xs" onClick={fit}>{t("stFit")}</button>
+            <button type="button" aria-pressed={snap} onClick={() => setSnap(!snap)} title={t("stSnap")} aria-label={t("stSnap")}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2 text-xs font-semibold ${snap ? "border-accent text-accent" : "border-line text-mute"}`}><Icon name="magnet" /><span className="hidden sm:inline">{t("stSnap")}</span></button>
+            <button type="button" className="btn hidden h-8 px-2.5 py-0 text-xs sm:inline-flex" onClick={fit}>{t("stFit")}</button>
             <input type="range" aria-label={t("stZoom")} min={Math.log(6)} max={Math.log(400)} step={0.01} value={Math.log(pps)}
-              onChange={(e) => setPps(Math.exp(Number(e.target.value)))} className="range w-28" />
+              onChange={(e) => setPps(Math.exp(Number(e.target.value)))} className="range hidden w-28 sm:block" />
           </div>
         </div>
         <div id="studio-timeline" className="min-h-0 flex-1">

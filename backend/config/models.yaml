@@ -20,6 +20,7 @@ roles:
   # Director pass: 8-criterion rubric, strict JSON, all finalists in one request.
   director:
     provider: openrouter
+    gemini_reasoning: low      # same ranking as medium, twice as fast; higher levels can think until the answer is cut off
     models:
       - gemini:gemini-3-flash-preview
       - gemini:gemini-3.8-flash

@@ -54,6 +54,7 @@ export default function Player({
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  const sync = useRef<() => void>(() => {});
   const [t, setT] = useState(clip.start);
   const [playing, setPlaying] = useState(false);
   const [width, setWidth] = useState(270);
@@ -71,8 +72,7 @@ export default function Player({
   }, []);
 
   useEffect(() => {
-    let raf = 0;
-    const tick = () => {
+    const step = () => {
       const v = video.current;
       if (v && segs.length) {
         const src = clip.preview_start + v.currentTime;
@@ -90,11 +90,15 @@ export default function Player({
         if (target !== null) v.currentTime = Math.max(0, target - clip.preview_start);
         setT(target ?? src);
       }
-      raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
+    sync.current = step;
+    step();
+    if (!playing) return;        // a paused clip only updates when it is seeked or edited
+    let raf = 0;
+    const loop = () => { step(); raf = requestAnimationFrame(loop); };
+    raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [segs, clip.preview_start]);
+  }, [segs, clip.preview_start, playing]);
 
   const toggle = () => {
     const v = video.current;
@@ -201,7 +205,13 @@ export default function Player({
           playsInline
           autoPlay={autoPlay}
           preload="metadata"
-          onPlay={() => setPlaying(true)}
+          data-clip-player
+          onPlay={(e) => {
+            const me = e.currentTarget;      // one clip at a time
+            document.querySelectorAll<HTMLVideoElement>("video[data-clip-player]").forEach((o) => { if (o !== me) o.pause(); });
+            setPlaying(true);
+          }}
+          onSeeked={() => sync.current()}
           onPause={() => setPlaying(false)}
           onLoadedMetadata={(e) => { e.currentTarget.currentTime = Math.max(0, (segs[0]?.[0] ?? clip.start) - clip.preview_start); }}
           onClick={toggle}
