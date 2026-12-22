@@ -1,6 +1,8 @@
 "use client";
 import { PointerEvent as RPointerEvent, useEffect, useId, useRef, useState } from "react";
 import { Adjust, API, Clip, Logo, Style } from "@/lib/api";
+import { useT } from "@/lib/i18n";
+import Icon from "./Icons";
 import { StaticLayers } from "./studio/Layers";
 import { GradeFilter, isNeutral, vignetteStyle } from "@/lib/grade";
 
@@ -45,14 +47,16 @@ type Drag = { kind: Target; mode: "move" | "size"; px: number; py: number; x0: n
  */
 export default function Player({
   clip, safeZones = false, autoPlay = false, className = "", version = 0,
-  style, adjust, compare = false, editable = false, selected = null, onSelect, onStyle, logo, onLogo,
+  style, adjust, compare = false, editable = false, selected = null, onSelect, onStyle, onDeleteHook, logo, onLogo,
 }: {
   clip: Clip; safeZones?: boolean; autoPlay?: boolean; className?: string; version?: number;
   style?: Style; adjust?: Adjust; compare?: boolean; editable?: boolean;
   selected?: Target | null; onSelect?: (t: Target | null) => void;
   onStyle?: (patch: Partial<Style>, commit: boolean) => void;
+  onDeleteHook?: () => void;
   logo?: Logo | null; onLogo?: (patch: Partial<Logo>, commit: boolean) => void;
 }) {
+  const tr = useT();
   const video = useRef<HTMLVideoElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const sync = useRef<() => void>(() => {});
@@ -265,6 +269,15 @@ export default function Player({
               {greekUpper(clip.hook_text ?? "")}
             </span>
             {handle("hook")}
+            {editable && selected === "hook" && onDeleteHook && !drag && (
+              <button type="button" onClick={onDeleteHook} onPointerDown={(e) => e.stopPropagation()}
+                aria-label={tr("deleteHook")} title={tr("deleteHook")}
+                className={`absolute flex h-7 w-7 items-center justify-center rounded-full border-2 border-black bg-bad text-white shadow-lg hover:brightness-110 ${
+                  st.hook_y < 0.12 ? "-bottom-5 left-1/2 -translate-x-1/2" : st.hook_x > 0.55 ? "-left-4 -top-5" : "-right-4 -top-5"}`}
+                style={{ pointerEvents: "auto", cursor: "pointer" }}>
+                <Icon name="trash" size={14} />
+              </button>
+            )}
           </span>
         </div>
       )}

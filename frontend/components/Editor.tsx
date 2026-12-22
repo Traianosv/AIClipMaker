@@ -17,7 +17,7 @@ const SWATCHES = ["#FFFFFF", "#FFE600", "#3DFF7A", "#00E5FF", "#FF3DA5", "#FF8A0
 const bare = (s: string) => s.toLowerCase().normalize("NFD").replace(/[́]/g, "").normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "");
 const fmtFine = (s: number) => `${fmtTime(s)}.${Math.floor((s % 1) * 10)}`;
 
-type Overrides = { cap: Partial<Style>; adjust: Adjust };
+type Overrides = { cap: Partial<Style>; adjust: Adjust; hook?: boolean };   // hook: is the headline shown
 const EMPTY: Overrides = { cap: {}, adjust: {} };
 
 /** Start/end sliders across the preview's spare footage (10 s each side). Commits on release. */
@@ -202,7 +202,7 @@ export default function Editor({ id }: { id: string }) {
     }, 300);
   };
 
-  const saved = (): Overrides => ({ cap: { ...(clip?.edits.cap ?? {}) }, adjust: { ...(clip?.edits.adjust ?? {}) } });
+  const saved = (): Overrides => ({ cap: { ...(clip?.edits.cap ?? {}) }, adjust: { ...(clip?.edits.adjust ?? {}) }, hook: !!clip?.toggles.hook_text });
 
   const flush = useCallback(async () => {
     const sent = pendingRef.current;
@@ -215,7 +215,7 @@ export default function Editor({ id }: { id: string }) {
     setPending(pendingRef.current);
   }, [patch]);
 
-  const change = (kind: keyof Overrides, values: Record<string, unknown>, history = true) => {
+  const change = (kind: "cap" | "adjust", values: Record<string, unknown>, history = true) => {
     if (history && !sendTimer.current) { setPast((p) => [...p.slice(-49), saved()]); setFuture([]); }
     pendingRef.current = { ...pendingRef.current, [kind]: { ...pendingRef.current[kind], ...values } };
     setPending(pendingRef.current);
@@ -224,6 +224,13 @@ export default function Editor({ id }: { id: string }) {
   };
   const setCap = (v: Partial<Style>) => change("cap", v);
   const setAdj = (v: Adjust) => change("adjust", v);
+  /** Show or remove the hook headline. The preview changes at once; undo brings it back with its text and look. */
+  const setHook = (on: boolean, history = true) => {
+    if (history) { setPast((p) => [...p.slice(-49), saved()]); setFuture([]); }
+    setClip((c) => c && { ...c, toggles: { ...c.toggles, hook_text: on } });
+    if (!on) setTarget((x) => (x === "hook" ? null : x));
+    patch({ edits: { toggles: { hook_text: on } } });
+  };
 
   /** Replace the saved overrides with a snapshot (used by undo/redo and the reset buttons). */
   const restore = (snap: Overrides) => {
@@ -232,16 +239,19 @@ export default function Editor({ id }: { id: string }) {
       Object.fromEntries([...Object.keys(now).map((k) => [k, null]), ...Object.entries(want)]);
     change("cap", diff(cur.cap, snap.cap), false);
     change("adjust", diff(cur.adjust, snap.adjust), false);
+    if (snap.hook !== undefined && snap.hook !== cur.hook) setHook(snap.hook, false);
   };
   const undo = () => { const s = past[past.length - 1]; if (!s) return; setPast(past.slice(0, -1)); setFuture((f) => [saved(), ...f]); restore(s); };
   const redo = () => { const s = future[0]; if (!s) return; setFuture(future.slice(1)); setPast((p) => [...p, saved()]); restore(s); };
 
-  // Keyboard: Cmd/Ctrl+Z undo, Shift+Cmd+Z redo, arrows nudge the selected caption or hook.
+  const onVideo = tab === "captions" || tab === "color" || tab === "brand";      // texts can be edited on the video
+  // Keyboard: Cmd/Ctrl+Z undo, Shift+Cmd+Z redo, Delete removes the selected hook, arrows nudge the selected caption or hook.
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+    if (target === "hook" && onVideo && el?.tagName !== "SELECT" && (e.key === "Delete" || e.key === "Backspace")) { e.preventDefault(); setHook(false); return; }
     if (!target || !clip || !e.key.startsWith("Arrow")) return;
     e.preventDefault();
     const st = { ...clip.style, ...Object.fromEntries(Object.entries(pending.cap).filter(([, v]) => v != null)) } as Style;
@@ -316,8 +326,8 @@ export default function Editor({ id }: { id: string }) {
         <div className="mx-auto w-full max-w-[360px] space-y-3 lg:sticky lg:top-4 lg:self-start">
           <div className="rounded-[2rem] border-4 border-panel2 bg-black p-1.5 shadow-2xl">
             <Player clip={clip} safeZones={safe} version={version} className="rounded-[1.4rem]"
-              style={style} adjust={adjust} compare={compare} editable={tab === "captions" || tab === "color" || tab === "brand"}
-              selected={target} onSelect={setTarget} onStyle={(p) => setCap(p)} logo={logo} onLogo={setLogo} />
+              style={style} adjust={adjust} compare={compare} editable={onVideo}
+              selected={target} onSelect={setTarget} onStyle={(p) => setCap(p)} onDeleteHook={() => setHook(false)} logo={logo} onLogo={setLogo} />
           </div>
           {clip.preview_status !== "ready" && <p className="text-center text-xs text-mute">{clip.preview_status === "failed" ? t("failed") : t("previewRendering")}</p>}
           <div className="flex items-center justify-center gap-4 text-xs text-mute">
@@ -486,7 +496,7 @@ export default function Editor({ id }: { id: string }) {
               </Section>
 
               <Section title={t("hookSection")}>
-                <Switch label={t("t_hook_text")} checked={!!clip.toggles.hook_text} onChange={(v) => patch({ edits: { toggles: { hook_text: v } } })} />
+                <Switch label={t("t_hook_text")} checked={!!clip.toggles.hook_text} onChange={(v) => setHook(v)} />
                 {clip.toggles.hook_text && (
                   <>
                     <input className="field" defaultValue={clip.hook_text ?? ""} aria-label={t("hookText")} onChange={(e) => {
