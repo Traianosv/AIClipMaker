@@ -4,9 +4,9 @@
 
 **One long video in. Ranked, captioned, ready-to-post vertical clips out.**
 
-Turn podcasts, interviews and game streams into TikTok, YouTube Shorts and Instagram Reels clips,
-on your own computer, with free AI models and your own API keys. Then polish them in a built-in,
-CapCut-style video editor.
+Turn podcasts, interviews, reaction videos and game streams into TikTok, YouTube Shorts and Instagram Reels clips,
+on your own computer, with free AI models and your own API keys. Follow a channel and its new videos become clips
+by themselves. Then polish them in a built-in, CapCut-style video editor.
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
@@ -16,7 +16,7 @@ CapCut-style video editor.
 ![Languages](https://img.shields.io/badge/captions-EN%20%7C%20EL-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
-[Features](#features) · [Studio editor](#studio-a-video-editor-built-in) · [Quick start](#quick-start) · [How it works](#how-it-works) · [MCP](#use-it-from-an-ai-assistant-mcp)
+[Quick start](#quick-start) · [Features](#features) · [Channels](#channels-clips-without-a-click) · [Studio](#studio-a-video-editor-built-in) · [How it works](#how-it-works) · [MCP](#use-it-from-an-ai-assistant-mcp)
 
 </div>
 
@@ -40,25 +40,57 @@ Everything runs locally; only short text prompts go to the AI model you choose (
 
 ![Ranked clips with scores, hooks and reasons](docs/screenshots/results.png)
 
+## Quick start
+
+Requirements: macOS (Apple Silicon recommended), Python 3.12, Node.js 20+, pnpm and FFmpeg with libass.
+Linux should work too (it falls back to faster-whisper) but is less tested.
+
+```bash
+git clone https://github.com/Traianosv/AIClipMaker.git
+cd AIClipMaker
+
+brew install ffmpeg-full python@3.12 pnpm node     # macOS; ffmpeg-full includes libass for captions
+python3.12 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
+pnpm --dir frontend install
+
+./run.sh                                            # API on :8000, app on http://localhost:3000
+```
+
+Open **http://localhost:3000**, go to **Settings → API keys** and paste at least one key:
+
+| Key | Get it | Used for |
+|---|---|---|
+| Google Gemini (free, recommended) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Scoring and ranking moments |
+| OpenRouter (free models) | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) | Backup scoring, translation |
+| Groq (optional, free tier) | [console.groq.com/keys](https://console.groq.com/keys) | Cloud transcription with Whisper (optional) |
+
+Keys are written to `.env` in the project folder (git-ignored, owner-only permissions) and take effect immediately.
+The app never sends a stored key back to the browser. You can also copy `.env.example` to `.env` and edit it.
+
+> The first transcription downloads the speech model (0.9 GB for Cohere Transcribe 2 Nano, the default). Later runs start in seconds.
+> Pick another engine in **Settings → API keys → Transcription**.
+
 ## Features
+
+**📥 Any source**
+- Upload a file, point to one on your disk, or paste a YouTube link
+- **[Channels](#channels-clips-without-a-click)**: follow YouTube, Twitch and Kick channels; every new video becomes clips by itself
+- **[Live streams](#live-streams)**: clips are made while the stream is still on
 
 **🔎 Finding the best moments**
 - Transcribes locally with [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (open weights):
   more accurate than Whisper, especially in Greek, and many times faster on a Mac. Whisper (local) and Groq (cloud) remain as options
 - An AI "director" scores every candidate on hook, clarity, payoff, emotion, pacing, value, loop and visual
   (weighted 0–100), explains *why*, flags risks, and re-cuts the start and end on word boundaries
-- **Live streams**: paste the link of a stream that is on right now (YouTube, Twitch, or Kick when it lets apps in). It
-  goes through what was streamed so far (up to 6 hours), keeps watching, and makes clips in the background until you press
-  Stop. Needs about 2–3 GB of disk space per hour at 1080p
-- **Channels**: follow any number of YouTube, Twitch or Kick channels. The app checks them every few minutes, and a new
-  video becomes a project with your saved choices (3, 5 or 10 clips, length, language, style) without a click. It can also
-  watch their live streams. It works as long as the app is running; a switch keeps the Mac from falling asleep.
-- **Reaction framing**: when a creator with a facecam watches something, the clip shows the screen on top and the facecam
-  below. When they talk to the camera, it cuts to their face.
 - **Gaming / stream mode**: a "hype" curve from loudness spikes, on-screen action, live-chat bursts and shouted
   reactions finds the plays worth clipping, even in 6-hour streams
 - Topic search ("find moments about pricing"), clip length presets, 3 / 5 / 10 clips
 - English and Greek, including translated captions
+
+**📐 Framing that follows the story**
+- Follows the active speaker in podcasts and interviews
+- **[Reaction videos](#reaction-videos)**: shows the screen while the creator watches, and their face when they talk
+- **Stream layout**: facecam on top, gameplay below, or draw the boxes yourself in the Studio
 
 **🎞️ Studio: a timeline editor**
 - Multi-track timeline with filmstrip thumbnails, audio waveforms, a caption track, snapping, zoom and undo/redo
@@ -77,7 +109,6 @@ Everything runs locally; only short text prompts go to the AI model you choose (
 - Drag and resize captions and the hook headline; caption styles, colours, outline or box, word-by-word highlight
 - Colour grade: brightness, contrast, saturation, warmth, tint, sharpen, vignette and one-click looks
 - Transcript editing: cut words, fix typos, trim start and end, remove silences and filler words, punch-ins
-- Smart reframing: follows the active speaker; **stream layout** puts the facecam on top and gameplay below
 
 **🚀 Shipping**
 - Export MP4 or MOV up to 4K, loudness-normalised (-14 LUFS), with SRT/ASS captions, cover image, titles,
@@ -86,6 +117,40 @@ Everything runs locally; only short text prompts go to the AI model you choose (
 - **Brand presets**: your logo, caption look and colour grade, applied in one click or to every new project
 - **Post directly** to YouTube Shorts, TikTok (as a draft) and Instagram Reels with your own developer apps
 - **MCP server**: drive it from Claude Code, Claude Desktop, Cursor or any MCP client ("make 5 clips from this video")
+
+## Channels: clips without a click
+
+Open **Channels**, paste the link of a YouTube, Twitch or Kick channel and choose what you want from every new video:
+3, 5 or 10 clips, length, language and caption style. That's it.
+
+![Channels page: three followed channels, one with a video being processed and one live](docs/screenshots/channels.png)
+
+- Each channel is checked about every 5 minutes. A new video is downloaded, analysed and cut without you touching anything
+- Old videos are left alone when you add a channel; you can ask for the newest one right away
+- A fresh upload waits for its HD version (up to 40 minutes), and a failed download is tried again later
+- Turn on **Also watch live streams** to get clips while the channel is still on air
+- New videos wait when less than 6 GB of disk space is free
+
+> **It runs on your computer, not in a cloud.** Channels are checked only while the app is running and the computer is awake.
+> On a Mac, **Keep this computer awake** stops it from going to sleep by itself.
+> Following many channels uses more of your AI provider's free quota; when a model runs out, the app moves on to the next one.
+
+### Live streams
+
+Paste the link of a stream that is on right now (**New project → Live stream**). The app goes through what was streamed so
+far (up to 6 hours), keeps watching, and adds clips about every 10 minutes until you press Stop or the stream ends.
+Needs about 2–3 GB of disk space per hour at 1080p.
+
+![A live stream being watched, with the clips made so far](docs/screenshots/live.png)
+
+### Reaction videos
+
+When a creator with a facecam watches something, a plain crop shows only their face and nobody knows what they are looking at.
+The app finds the webcam box in the recording and switches between the two:
+
+![Illustration: the recording, then the screen above the facecam while watching, then the full face while talking](docs/screenshots/reaction.png)
+
+It works by itself for videos with a webcam in a fixed place. Videos without one keep the ordinary framing.
 
 ## Studio: a video editor built in
 
@@ -123,37 +188,8 @@ reused in every project. **Quick edit** is still there for fast caption and colo
 | **Brand presets** | **AI assistants (MCP)** |
 | ![Brand presets](docs/screenshots/brands.png) | ![Settings: AI assistants](docs/screenshots/assistants.png) |
 
-<sub>Demo footage is a synthetic video made for this README (text-to-speech voice over animated gradients); the music bed and sticker were generated for it too.</sub>
-
-## Quick start
-
-Requirements: macOS (Apple Silicon recommended), Python 3.12, Node.js 20+, pnpm and FFmpeg with libass.
-Linux should work too (it falls back to faster-whisper) but is less tested.
-
-```bash
-git clone https://github.com/Traianosv/AIClipMaker.git
-cd AIClipMaker
-
-brew install ffmpeg-full python@3.12 pnpm node     # macOS; ffmpeg-full includes libass for captions
-python3.12 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
-pnpm --dir frontend install
-
-./run.sh                                            # API on :8000, app on http://localhost:3000
-```
-
-Then open **Settings → API keys** and paste at least one key:
-
-| Key | Get it | Used for |
-|---|---|---|
-| Google Gemini (free, recommended) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Scoring and ranking moments |
-| OpenRouter (free models) | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) | Backup scoring, translation |
-| Groq (optional, free tier) | [console.groq.com/keys](https://console.groq.com/keys) | Cloud transcription with Whisper (optional) |
-
-Keys are written to `.env` in the project folder (git-ignored, owner-only permissions) and take effect immediately.
-The app never sends a stored key back to the browser. You can also copy `.env.example` to `.env` and edit it.
-
-> The first transcription downloads the speech model (0.9 GB for Cohere Transcribe 2 Nano, the default). Later runs start in seconds.
-> Pick another engine in **Settings → API keys → Transcription**.
+<sub>Demo footage is a synthetic video made for this README (text-to-speech voice over animated gradients); the music bed and sticker were generated for it too.
+The channels, the live stream and the numbers next to them are made-up examples shown in the real app, and the reaction picture is a drawing.</sub>
 
 ## Transcription engines
 
@@ -181,6 +217,8 @@ video ─► probe + audio ─► transcribe (Cohere) ──► candidate window
 ```
 
 - **Backend**: FastAPI + SQLite, a resumable job queue, FFmpeg (VideoToolbox on macOS) for previews and renders
+- **Channels**: one background thread lists the newest videos of each channel with [yt-dlp](https://github.com/yt-dlp/yt-dlp) and puts new ones in the same queue
+- **Reaction framing**: OpenCV finds the facecam box from faces and still edges across the video, then plans each shot
 - **Frontend**: Next.js 16, React 19, Tailwind CSS 4; the player draws captions and grade live so edits are instant
 - **Models**: every model ID and fallback chain lives in [`backend/config/models.yaml`](backend/config/models.yaml)
 
@@ -249,14 +287,15 @@ Sign-in tokens are stored in `data/social.json` with owner-only permissions.
 ```
 backend/
   app/main.py              REST API
-  app/pipeline/            media, asr, hype, analysis, captions, render, download, runner
+  app/pipeline/            media, asr, hype, analysis, captions, react (reaction framing), render, download, live, runner
+  app/channels.py          followed channels: finds new videos and starts projects
   app/keys.py              API keys (Settings page)  ·  brands.py  ·  social.py (posting)
   app/mcp_server.py        MCP server for AI assistants
   app/studio.py            Studio: timeline doc, uploaded images / sounds / fonts
   config/models.yaml       model IDs and fallback chains
   tests/                   pytest
 frontend/
-  components/              NewProject, JobView, Editor (quick edit), Player, Settings, Post
+  components/              NewProject, Channels, JobView, LivePanel, Editor (quick edit), Player, Settings, Post
   components/studio/       Studio editor: stage, timeline, panels
   lib/                     API client, colour grade, EN/EL strings
 docs/screenshots/          README images
@@ -274,7 +313,8 @@ cd frontend && npx tsc --noEmit
 
 - The API has no login. It is meant to run on your own computer and listens on `localhost` only; don't expose
   ports 8000 or 3000 to a network.
-- Only clip videos you own or have permission to use. The app asks you to confirm this for every project.
+- Only clip videos you own or have permission to use. The app asks you to confirm this for every project
+  and every channel you follow.
   Game footage, music and other people's streams may be covered by copyright and platform rules.
 
 ## Contributing
