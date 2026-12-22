@@ -19,13 +19,13 @@ _lock = threading.Lock()
 # name, group, label, where to get it, needed?
 KEYS: list[dict] = [
     {"name": "GEMINI_API_KEY", "group": "ai", "label": "Google Gemini", "url": "https://aistudio.google.com/apikey",
-     "need": "recommended", "help": "Free. Scores and ranks moments (fast, best quality)."},
+     "need": "recommended", "help": "Free. Scores and ranks moments (fast, best quality), and reads your scripts aloud."},
     {"name": "OPENROUTER_API_KEY", "group": "ai", "label": "OpenRouter", "url": "https://openrouter.ai/settings/keys",
      "need": "recommended", "help": "Free models. Backup when Gemini is busy; translation."},
     {"name": "GROQ_API_KEY", "group": "ai", "label": "Groq", "url": "https://console.groq.com/keys",
      "need": "optional", "help": "Free tier. Cloud transcription (Whisper). Optional: local Cohere Transcribe is more accurate."},
     {"name": "PEXELS_API_KEY", "group": "stock", "label": "Pexels", "url": "https://www.pexels.com/api/", "need": "optional",
-     "help": "Free. Finds the stock videos for automatic B-roll."},
+     "help": "Free. Finds the stock videos for automatic B-roll and for videos from a script."},
     {"name": "ASR_ENGINE", "group": "asr", "label": "Transcription engine", "url": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
      "need": "optional", "choices": ["auto", "cohere-nano", "cohere", "whisper", "groq"],
      "help": "Auto uses Cohere Transcribe 2 Nano on this computer: more accurate than Whisper and far faster. "

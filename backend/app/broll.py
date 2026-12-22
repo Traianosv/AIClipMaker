@@ -12,6 +12,7 @@ import re
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import httpx
 from pydantic import BaseModel
@@ -139,6 +140,22 @@ def search(query: str, seconds: float, used: set[int]) -> dict | None:
     return None
 
 
+def download(video: dict, part: Path) -> None:
+    """Save a stock video to a file."""
+    try:
+        with httpx.stream("GET", pick_file(video)["link"], follow_redirects=True, timeout=60) as r:
+            r.raise_for_status()
+            size = 0
+            with open(part, "wb") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    size += len(chunk)
+                    if size > FILE_MAX:
+                        raise BrollError("The stock video is too large.")
+                    f.write(chunk)
+    except httpx.HTTPError as e:
+        raise BrollError("The stock video could not be downloaded.") from e
+
+
 def fetch(video: dict, query: str) -> dict:
     """Download a stock video into the Studio's files (once: the same video is reused)."""
     with _lock:
@@ -148,19 +165,9 @@ def fetch(video: dict, query: str) -> dict:
         studio.ASSETS.mkdir(parents=True, exist_ok=True)
         part = studio.ASSETS / f"stock_{uuid.uuid4().hex[:8]}.part"
         try:
-            with httpx.stream("GET", pick_file(video)["link"], follow_redirects=True, timeout=60) as r:
-                r.raise_for_status()
-                size = 0
-                with open(part, "wb") as f:
-                    for chunk in r.iter_bytes(1 << 20):
-                        size += len(chunk)
-                        if size > FILE_MAX:
-                            raise BrollError("The stock video is too large.")
-                        f.write(chunk)
+            download(video, part)
             user = video.get("user") or {}
             return studio.add_file(part, f"{query}.mp4", stock={"id": video["id"], "by": user.get("name"), "url": video.get("url")})
-        except httpx.HTTPError as e:
-            raise BrollError("The stock video could not be downloaded.") from e
         finally:
             part.unlink(missing_ok=True)
 

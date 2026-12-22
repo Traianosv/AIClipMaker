@@ -70,7 +70,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       </header>
       <main className="flex-1 pb-16">
         {kind === "jobs" && id ? <JobView key={id} id={id} /> : kind === "clips" && id ? <Editor key={id} id={id} />
-          : kind === "settings" ? <Settings key={hash} /> : kind === "channels" ? <Channels lang={lang} /> : kind === "posts" ? <Posts key={hash} lang={lang} tab={hash.split("tab=")[1]} /> : <NewProject />}
+          : kind === "settings" ? <Settings key={hash} /> : kind === "channels" ? <Channels lang={lang} /> : kind === "posts" ? <Posts key={hash} lang={lang} tab={hash.split("tab=")[1]} /> : <NewProject lang={lang} />}
       </main>
     </div>
   );

@@ -6,6 +6,7 @@ import { go } from "./App";
 import Icon from "./Icons";
 import LivePanel from "./LivePanel";
 import Player from "./Player";
+import Scenes from "./Scenes";
 
 const CRITERIA: [keyof Scores, TKey, number][] = [
   ["hook", "hook_", 25], ["clarity", "clarity", 15], ["payoff", "payoff", 15], ["emotion", "emotion", 10],
@@ -119,7 +120,7 @@ function ClipCard({ id, onGone, refreshKey, checked, onCheck }: {
         <div className="absolute left-2.5 top-2.5 flex items-center gap-2">
           <ScoreBadge clip={clip} />
           <span className="rounded-lg bg-black/65 px-2 py-1 text-xs font-semibold tabular-nums backdrop-blur">
-            #{clip.rank} · {clip.out_duration_s.toFixed(0)}s{m.raw ? ` · ${fmtTime(clip.start)}–${fmtTime(clip.end)}` : ""}
+            #{clip.rank} · {clip.out_duration_s.toFixed(0)}s{m.raw && !m.script ? ` · ${fmtTime(clip.start)}–${fmtTime(clip.end)}` : ""}
           </span>
         </div>
         {clip.preview_status !== "ready" && (
@@ -248,6 +249,7 @@ export default function JobView({ id }: { id: string }) {
   const [clips, setClips] = useState<{ id: string; preview_status: string }[]>([]);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
+  const [swaps, setSwaps] = useState(0);        // scenes of a script video that got other footage
   const [now, setNow] = useState(() => Date.now() / 1000);
   const [chosen, setChosen] = useState<Set<string> | null>(null);     // null = not selecting
   const [discarded, setDiscarded] = useState<Clip | null>(null);
@@ -302,6 +304,7 @@ export default function JobView({ id }: { id: string }) {
   if (error) return <p role="alert" className="card p-5 text-bad">{error}</p>;
   if (!job) return <div className="card h-40 animate-pulse" />;
   const running = job.status === "queued" || job.status === "running";
+  const isScript = job.options.mode === "script";
   const overall = job.overall ?? 0;
   const started = job.started_at ?? null;
   const left = running && started && overall > 0.06 ? ((now - started) * (1 - overall)) / overall : null;
@@ -394,10 +397,13 @@ export default function JobView({ id }: { id: string }) {
           onAll={() => setChosen(new Set(clips.map((c) => c.id)))} onNone={() => setChosen(new Set())} onClose={() => setChosen(null)} />
       )}
       {clips.length > 0 && (
-        <section className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {clips.map((c) => <ClipCard key={c.id} id={c.id} refreshKey={c.preview_status} onGone={(gone) => { setDiscarded(gone); loadClips(); }}
+        <div className={isScript ? "grid items-start gap-5 md:grid-cols-[300px_minmax(0,1fr)]" : ""}>
+        <section className={isScript ? "" : "grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"}>
+          {clips.map((c) => <ClipCard key={c.id} id={c.id} refreshKey={`${c.preview_status}-${swaps}`} onGone={(gone) => { setDiscarded(gone); loadClips(); }}
             checked={chosen?.has(c.id)} onCheck={chosen ? (v) => setChosen((s) => { const n = new Set(s); if (v) n.add(c.id); else n.delete(c.id); return n; }) : undefined} />)}
         </section>
+        {isScript && job.status === "done" && <Scenes jobId={id} onChange={() => { setSwaps((n) => n + 1); api<Job>(`/v1/jobs/${id}`).then(setJob).catch(() => {}); }} />}
+        </div>
       )}
 
       {discarded && (

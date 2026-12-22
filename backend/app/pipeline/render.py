@@ -313,8 +313,8 @@ def grade_filters(adjust: dict | None, polish: bool) -> str | None:
 def _visual_for(clip: dict, source: dict, t0: float, t1: float) -> dict:
     """Talking video: shots + faces + active speaker. Gaming: only the facecam box (much cheaper)."""
     edits = clip.get("edits") or {}
-    if (edits.get("studio") or {}).get("frame"):
-        # hand-made layout: nothing to detect
+    if (edits.get("studio") or {}).get("frame") or source.get("origin") == "script":
+        # hand-made layout, or footage already cut to 9:16: nothing to detect
         return {"facecam": (clip.get("layout") or {}).get("facecam"), "face_ratio": None, "two_face_ratio": None,
                 "track": [], "cuts": [], "jumps": []}
     if edits.get("content") == "gaming" or edits.get("layout") == "stream":

@@ -13,7 +13,7 @@ def run(coro):
 
 def test_tools_offered_and_no_posting():
     names = {t.name for t in run(mcp_server.server.list_tools())}
-    assert names == {"make_clips", "project_status", "list_projects", "list_clips", "clip_transcript", "export_clips"}
+    assert names == {"make_clips", "make_video_from_script", "project_status", "list_projects", "list_clips", "clip_transcript", "export_clips"}
     assert not any("post" in n for n in names)          # publishing stays a click in the app
 
 

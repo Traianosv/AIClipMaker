@@ -16,7 +16,7 @@ by themselves. Polish them in a built-in, CapCut-style video editor, approve the
 ![Languages](https://img.shields.io/badge/captions-EN%20%7C%20EL-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
-[Quick start](#quick-start) · [Features](#features) · [Channels](#channels-clips-without-a-click) · [Studio](#studio-a-video-editor-built-in) · [Posting](#posting-approve-schedule-measure) · [How it works](#how-it-works) · [MCP](#use-it-from-an-ai-assistant-mcp)
+[Quick start](#quick-start) · [Features](#features) · [From a script](#videos-from-a-script) · [Channels](#channels-clips-without-a-click) · [Studio](#studio-a-video-editor-built-in) · [Posting](#posting-approve-schedule-measure) · [How it works](#how-it-works) · [MCP](#use-it-from-an-ai-assistant-mcp)
 
 </div>
 
@@ -60,10 +60,10 @@ Open **http://localhost:3000**, go to **Settings → API keys** and paste at lea
 
 | Key | Get it | Used for |
 |---|---|---|
-| Google Gemini (free, recommended) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Scoring and ranking moments |
+| Google Gemini (free, recommended) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Scoring and ranking moments, narrator voices |
 | OpenRouter (free models) | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) | Backup scoring, translation |
 | Groq (optional, free tier) | [console.groq.com/keys](https://console.groq.com/keys) | Cloud transcription with Whisper (optional) |
-| Pexels (optional, free) | [pexels.com/api](https://www.pexels.com/api/) | Stock videos for automatic B-roll |
+| Pexels (optional, free) | [pexels.com/api](https://www.pexels.com/api/) | Stock videos for automatic B-roll and for videos from a script |
 
 Keys are written to `.env` in the project folder (git-ignored, owner-only permissions) and take effect immediately.
 The app never sends a stored key back to the browser. You can also copy `.env.example` to `.env` and edit it.
@@ -77,6 +77,7 @@ The app never sends a stored key back to the browser. You can also copy `.env.ex
 - Upload a file, point to one on your disk, or paste a YouTube link
 - **[Channels](#channels-clips-without-a-click)**: follow YouTube, Twitch and Kick channels; every new video becomes clips by itself
 - **[Live streams](#live-streams)**: clips are made while the stream is still on
+- **[No video at all](#videos-from-a-script)**: write a script and get a narrated video with stock footage
 
 **🔎 Finding the best moments**
 - Transcribes locally with [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) (open weights):
@@ -121,6 +122,22 @@ The app never sends a stored key back to the browser. You can also copy `.env.ex
   and Instagram Reels at the times you set, with your own developer apps
 - **Results**: views, likes and comments next to each clip's AI score, and which lengths, styles and hours work for you
 - **MCP server**: drive it from Claude Code, Claude Desktop, Cursor or any MCP client ("make 5 clips from this video")
+
+## Videos from a script
+
+No footage? Choose **Video from a script** on the home page, paste what the video should say (English or Greek, up to about
+3 minutes) and press **Make the video**. In a minute or two you have a vertical video with:
+
+- a **narrator**: 8 Google Gemini voices, or your Mac's own voice, which is made on your computer
+- **stock footage** from Pexels for every sentence, picked by the AI from the meaning of the whole script
+- **captions** timed to each spoken word, a headline, a title and hashtags, and your music if you want some
+
+No script yet? Type a topic and let the AI write a first version for you to edit. Read it before you use it: AI can get facts wrong.
+Don't like a picture? Under **Scenes**, get another one or type what you want to see. The result is a normal clip:
+open it in the Studio, export it or schedule it.
+
+It needs a free Pexels key, one AI key (Gemini or OpenRouter), and Gemini for its voices.
+The idea comes from [MoneyPrinterTurbo](https://github.com/harry0703/MoneyPrinterTurbo); the code here is our own.
 
 ## Channels: clips without a click
 
@@ -267,6 +284,7 @@ Then ask, for example: *"Make 5 punchy clips from ~/Videos/episode12.mp4, wait u
 | Tool | What it does |
 |---|---|
 | `make_clips` | Start a project from a local video or YouTube link (asks you to confirm you own the video) |
+| `make_video_from_script` | Turn a script into a narrated video with stock footage |
 | `project_status` | Progress; can wait for the project to finish |
 | `list_projects` | Recent projects |
 | `list_clips` | Ranked clips with score, title, hook, why it works, risks and hashtags |
@@ -323,6 +341,7 @@ backend/
   app/pipeline/            media, asr, hype, analysis, captions, react (reaction framing), render, download, live, runner
   app/channels.py          followed channels: finds new videos and starts projects
   app/posts.py             approval queue, weekly plan, scheduled posting  ·  stats.py (views, comparisons)
+  app/script.py            videos from a script  ·  voice.py (narrator, word times)
   app/broll.py             automatic B-roll from Pexels  ·  exports.py (export queue)
   app/keys.py              API keys (Settings page)  ·  brands.py  ·  social.py (posting)
   app/mcp_server.py        MCP server for AI assistants
@@ -330,7 +349,7 @@ backend/
   config/models.yaml       model IDs and fallback chains
   tests/                   pytest
 frontend/
-  components/              NewProject, Channels, JobView, LivePanel, Editor (quick edit), Player, Settings, Posts, Results
+  components/              NewProject, ScriptForm, Scenes, Channels, JobView, LivePanel, Editor (quick edit), Player, Settings, Posts, Results
   components/studio/       Studio editor: stage, timeline, panels
   lib/                     API client, colour grade, EN/EL strings
 docs/screenshots/          README images

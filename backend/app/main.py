@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import brands, broll, channels, db, exports, keys, llm, mcp_server, posts, social, stats, studio
+from . import brands, broll, channels, db, exports, keys, llm, mcp_server, posts, script, social, stats, studio, voice
 from .pipeline import analysis, captions, live, render, runner
 from .pipeline.media import MediaError
 from .settings import CLIPS, FFMPEG, JOBS, SOURCES, UPLOADS, env
@@ -290,6 +290,80 @@ def set_keep_awake(body: AwakeIn):
     return {"awake": channels.keep_awake(body.on)}
 
 
+# ------------------------------------------------------------------ videos from a script
+
+class ScriptIn(BaseModel):
+    script: str
+    voice: str
+    speed: float = 1.0
+    caption_style: str = "bold_pop"
+    music: str | None = None          # id of an uploaded sound (assets)
+
+
+class DraftIn(BaseModel):
+    topic: str
+    language: str = "en"
+    seconds: int = 45
+
+
+class SceneIn(BaseModel):
+    query: str | None = None          # None = another video for the same words
+
+
+@app.get("/v1/voices")
+def list_voices():
+    return voice.voices()
+
+
+@app.get("/v1/voices/sample.wav")
+def voice_sample(voice_id: str, lang: str = "en"):
+    try:
+        return FileResponse(voice.sample(voice_id, "el" if lang == "el" else "en"), media_type="audio/wav")
+    except voice.VoiceError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/v1/scripts")
+def create_script_video(body: ScriptIn):
+    try:
+        return script.create(body.script, body.voice, body.speed, body.caption_style, body.music)
+    except (script.ScriptError, voice.VoiceError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/v1/scripts/draft")
+def draft_script(body: DraftIn):
+    topic = " ".join(body.topic.split())[:300]
+    if len(topic) < 3:
+        raise HTTPException(400, "Say what the video is about.")
+    try:
+        return {"script": script.draft(topic, "el" if body.language == "el" else "en", max(15, min(120, body.seconds)))}
+    except llm.LLMError as e:
+        log.warning("draft failed: %s", e)
+        raise HTTPException(502, "The AI models are busy. Try again in a minute.")
+
+
+@app.get("/v1/jobs/{jid}/scenes")
+def job_scenes(jid: str):
+    return script.scenes_of(_404(db.get("jobs", jid), "job"))
+
+
+@app.get("/v1/jobs/{jid}/scenes/{n}.jpg")
+def scene_thumb(jid: str, n: int):
+    p = script.thumb(_404(db.get("jobs", jid), "job"), n)
+    if not p.exists():
+        raise HTTPException(404, "not ready")
+    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/v1/jobs/{jid}/scenes/{n}")
+def swap_scene(jid: str, n: int, body: SceneIn):
+    try:
+        return script.swap(_404(db.get("jobs", jid), "job"), n, body.query)
+    except (script.ScriptError, broll.BrollError, MediaError) as e:
+        raise HTTPException(400, str(e))
+
+
 # ------------------------------------------------------------------ jobs
 
 def _job_view(job: dict) -> dict:
@@ -301,7 +375,7 @@ def _job_view(job: dict) -> dict:
     dur = src.get("duration_s") or 600
     typical = {"probe": 1, "audio": 3, "transcribe": runner.transcribe_x() * dur, "features": 2, "candidates": 1,
                "prefilter": 25, "director": 75, "rank": 1, "previews": 30, "download": 0.1 * dur,
-               "hype": max(10, dur / 120)}
+               "hype": max(10, dur / 120), "voice": 20, "scenes": 12, "footage": 40}
     total = done = 0.0
     for st in job["stage_list"]:
         w = st["seconds"] if st.get("status") == "done" and st.get("seconds") is not None else typical.get(st["name"], 5)

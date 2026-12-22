@@ -38,6 +38,17 @@ roles:
       - nvidia/nemotron-3-ultra-550b-a55b:free
       - openrouter/free
 
+  # Videos from a script: writing one, and choosing the footage for each scene.
+  script:
+    provider: openrouter
+    gemini_reasoning: low
+    models:
+      - gemini:gemini-3-flash-preview
+      - gemini:gemini-3.1-flash-lite      # quick, and good enough for search words
+      - gemini:gemini-3.8-flash
+      - nvidia/nemotron-3-ultra-550b-a55b:free
+      - openrouter/free
+
   # Mode B: watch a public YouTube video by URL (needs GEMINI_API_KEY).
   video:
     provider: gemini
@@ -55,6 +66,13 @@ private:
   base_url: http://localhost:11434/v1
   models:
     - gemma4:26b
+
+# Narrator for videos made from a script (Gemini, GEMINI_API_KEY). Tried in order.
+tts:
+  models:
+    - gemini-3.8-flash-tts
+    - gemini-3.8-flash-lite-tts
+    - gemini-3.1-flash-tts-preview
 
 asr:
   # Engine is picked on the Settings page (ASR_ENGINE): auto | cohere-nano | cohere | whisper | groq.

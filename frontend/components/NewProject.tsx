@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { api, fmtBytes, fmtTime, Job, KeyInfo, pickPath, uploadFile } from "@/lib/api";
-import { TKey, useT } from "@/lib/i18n";
+import { Lang, TKey, useT } from "@/lib/i18n";
 import { go } from "./App";
+import ScriptForm from "./ScriptForm";
 
 export function Seg<T extends string | number>({ value, onChange, options, label }: {
   value: T; onChange: (v: T) => void; options: [T, string][]; label: string;
@@ -34,8 +35,9 @@ export function BrollCheck({ checked, onChange, blocked = false }: { checked: bo
 
 export const STYLE_OPTIONS: [string, string][] = [["bold_pop", "Bold Pop"], ["clean_pro", "Clean Pro"], ["podcast", "Podcast"], ["minimal", "Minimal"]];
 
-export default function NewProject() {
+export default function NewProject({ lang }: { lang: Lang }) {
   const t = useT();
+  const [make, setMake] = useState<"clips" | "script">("clips");
   const [mode, setMode] = useState<"file" | "path" | "url" | "live">("file");
   const [content, setContent] = useState<"talk" | "gaming">("talk");
   const [file, setFile] = useState<File | null>(null);
@@ -78,9 +80,12 @@ export default function NewProject() {
     }
   }
 
+  const pickMake = (v: "clips" | "script") => { setMake(v); try { localStorage.setItem("make", v); } catch {} };
+
   // the last choices are the best defaults for the next video
   useEffect(() => {
     try {
+      if (localStorage.getItem("make") === "script") setMake("script");
       const s = JSON.parse(localStorage.getItem("newProject") ?? "{}");
       if (s.content === "talk" || s.content === "gaming") setContent(s.content);
       if (["auto", "en", "el"].includes(s.language)) setLanguage(s.language);
@@ -123,8 +128,12 @@ export default function NewProject() {
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
       <section className="card p-5 sm:p-6">
-        <h1 className="mb-4 text-xl font-bold">{t("newProject")}</h1>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="text-xl font-bold">{t("newProject")}</h1>
+          <Seg label={t("newProject")} value={make} onChange={pickMake} options={[["clips", t("scClips")], ["script", t("scTab")]]} />
+        </div>
 
+        {make === "script" ? <ScriptForm lang={lang} /> : <>
         <Seg label="Source" value={mode} onChange={setMode} options={[["file", t("tabFile")], ["path", t("tabPath")], ["url", t("tabUrl")], ["live", t("tabLive")]]} />
 
         <div className="mt-3">
@@ -217,6 +226,7 @@ export default function NewProject() {
         {busy && progress !== null && (
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-panel2"><div className="h-full bg-accent transition-all" style={{ width: `${progress * 100}%` }} /></div>
         )}
+        </>}
       </section>
 
       <aside className="card h-fit p-5">

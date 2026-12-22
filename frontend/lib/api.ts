@@ -14,6 +14,9 @@ export type Logo = { brand: string; x: number; y: number; scale: number; opacity
 export type Brand = { id: string; name: string; caption_style: string; cap: Partial<Style>; adjust: Adjust;
   logo: Omit<Logo, "brand">; has_logo: boolean; logo_v: number };
 export type KeyInfo = { name: string; group: string; label: string; url: string; need: string; help: string; set: boolean; hint: string; choices?: string[]; value?: string };
+export type Voice = { id: string; name: string; engine: "gemini" | "mac"; gender: "f" | "m" | null; langs: string[] };
+/** A few seconds of a video made from a script, with the stock footage it shows. */
+export type Scene = { n: number; start: number; end: number; text: string; query: string; v: number; video: { id: number; by?: string; url?: string } | null };
 export type SocialStatus = Record<"youtube" | "tiktok" | "instagram", { configured: boolean; connected: boolean; account: string | null; redirect_uri: string | null }>;
 export type Post = { id: string; render_id: string; clip_id: string; platform: string; status: string; progress: number; url: string | null; error: string | null;
   due_at: number | null; published_at: number | null; title: string | null; caption: string | null; privacy: string | null; retry_at: number | null;
@@ -35,10 +38,10 @@ export type Clip = {
   caption_style: string; caption_lang: string; preview_status: string; preview_start: number; preview_end: number;
   layout: { mode?: string; face_ratio?: number; facecam?: Box | null };
   edits: { deleted: number[]; text: Record<string, string>; layout: string; crop_x: number | null; facecam?: Box | null; translated: unknown;
-    cap?: Partial<Style>; adjust?: Adjust; brand?: string | null; logo?: Logo | null };
+    cap?: Partial<Style>; adjust?: Adjust; brand?: string | null; logo?: Logo | null; scenes_v?: number };
   meta: {
     title: string; hook_line: string; hashtags: string[]; scores?: Scores; total?: number; confidence: number;
-    why: string; risks: string[]; platform_fit: Record<string, number>; source_lang: string; raw?: boolean;
+    why: string; risks: string[]; platform_fit: Record<string, number>; source_lang: string; raw?: boolean; script?: boolean;
   };
   has_transcript: boolean;
   renders: Render[];

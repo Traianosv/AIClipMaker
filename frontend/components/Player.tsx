@@ -219,9 +219,9 @@ export default function Player({
       {ready ? (
         <video
           ref={video}
-          key={`${clip.id}-${clip.preview_start}-${version}`}
-          src={`${API}/v1/clips/${clip.id}/preview.mp4?v=${clip.preview_start}-${version}`}
-          poster={`${API}/v1/clips/${clip.id}/thumb.jpg?v=${clip.preview_start}-${version}`}
+          key={`${clip.id}-${clip.preview_start}-${version}-${clip.edits.scenes_v ?? 0}`}
+          src={`${API}/v1/clips/${clip.id}/preview.mp4?v=${clip.preview_start}-${version}-${clip.edits.scenes_v ?? 0}`}
+          poster={`${API}/v1/clips/${clip.id}/thumb.jpg?v=${clip.preview_start}-${version}-${clip.edits.scenes_v ?? 0}`}
           className="h-full w-full object-cover"
           style={graded ? { filter: `url(#${fid})` } : undefined}
           playsInline

@@ -42,6 +42,9 @@ def stage_order(source: dict, opts: dict) -> list[str]:
         return MOMENT_STAGES
     if opts.get("live"):
         return ["live"]
+    if opts.get("mode") == "script":
+        from .. import script
+        return script.STAGES
     base = GAMING_STAGES if opts.get("content") == "gaming" else STAGES
     return (["download"] if source.get("youtube_url") else []) + base
 def transcribe_x() -> float:
@@ -216,6 +219,9 @@ class JobRun:
         source = db.get("sources", self.job["source_id"])
         if self.opts.get("mode") == "moments" and source.get("path"):
             return self.run_moments(source)
+        if self.opts.get("mode") == "script":
+            from .. import script
+            return script.run_job(self, source)
         sdir = source_dir(source["id"])
         o = self.opts
         private = bool(o.get("private"))

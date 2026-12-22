@@ -101,6 +101,27 @@ async def make_clips(
     return _summary(await _call("GET", f"/v1/jobs/{job['id']}"))
 
 
+@server.tool(annotations=ToolAnnotations(title="Make a video from a script", destructiveHint=False, openWorldHint=True))
+async def make_video_from_script(
+    script: str,
+    voice: str | None = None,
+    caption_style: Literal["bold_pop", "clean_pro", "podcast", "minimal"] = "bold_pop",
+) -> dict:
+    """Start a project that turns a script into one narrated vertical video with stock footage and captions.
+
+    script: only the words the narrator says, in English or Greek, up to 2600 characters (about 3 minutes).
+    voice: a voice id such as "gemini:Kore" or "gemini:Puck"; leave out for the default.
+    Returns a project_id; it takes a minute or two, so follow up with project_status, then list_clips and export_clips."""
+    if not voice:
+        greek = any("\u0370" <= c <= "\u03ff" for c in script)
+        fits = [v["id"] for v in await _call("GET", "/v1/voices") if ("el" if greek else "en") in v["langs"]]
+        if not fits:
+            raise ClipMakerError("No voice is available. The user can add a free Google Gemini key in the app's Settings.")
+        voice = fits[0]
+    job = await _call("POST", "/v1/scripts", json={"script": script, "voice": voice, "caption_style": caption_style})
+    return _summary(await _call("GET", f"/v1/jobs/{job['id']}"))
+
+
 @server.tool(annotations=ToolAnnotations(title="Project progress", readOnlyHint=True))
 async def project_status(project_id: str, wait_seconds: int = 0) -> dict:
     """Progress of a project. wait_seconds (0-120): wait up to this long for it to finish before answering."""
@@ -202,7 +223,7 @@ async def export_clips(clip_ids: list[str], resolution: Literal[720, 1080, 1440,
 
 # ---- setup help for the Settings page (used by the REST API, not by MCP clients) ----
 
-TOOL_NAMES = ["make_clips", "project_status", "list_projects", "list_clips", "clip_transcript", "export_clips"]
+TOOL_NAMES = ["make_clips", "make_video_from_script", "project_status", "list_projects", "list_clips", "clip_transcript", "export_clips"]
 
 
 def launch_command() -> tuple[str, str]:
