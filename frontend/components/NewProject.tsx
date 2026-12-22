@@ -20,11 +20,12 @@ export const STYLE_OPTIONS: [string, string][] = [["bold_pop", "Bold Pop"], ["cl
 
 export default function NewProject() {
   const t = useT();
-  const [mode, setMode] = useState<"file" | "path" | "url">("file");
+  const [mode, setMode] = useState<"file" | "path" | "url" | "live">("file");
   const [content, setContent] = useState<"talk" | "gaming">("talk");
   const [file, setFile] = useState<File | null>(null);
   const [path, setPath] = useState("");
   const [url, setUrl] = useState("");
+  const [liveFrom, setLiveFrom] = useState<"start" | "now">("start");
   const [rights, setRights] = useState(false);
   const [language, setLanguage] = useState("auto");
   const [captionLang, setCaptionLang] = useState("source");
@@ -87,10 +88,11 @@ export default function NewProject() {
         body.upload_id = await uploadFile(file, setProgress);
       } else if (mode === "path") body.local_path = path;
       else body.youtube_url = url;
+      if (mode === "live") body.live = true;
       const src = await api<{ id: string }>("/v1/sources", { method: "POST", json: body });
       const job = await api<Job>(`/v1/sources/${src.id}/analyze`, {
         method: "POST",
-        json: { language, caption_lang: captionLang, length_preset: preset, max_clips: count, topic, caption_style: style, private: priv, content },
+        json: { language, caption_lang: captionLang, length_preset: preset, max_clips: count, topic, caption_style: style, private: priv, content, live_from: liveFrom },
       });
       go(`/jobs/${job.id}`);
     } catch (e) {
@@ -105,7 +107,7 @@ export default function NewProject() {
       <section className="card p-5 sm:p-6">
         <h1 className="mb-4 text-xl font-bold">{t("newProject")}</h1>
 
-        <Seg label="Source" value={mode} onChange={setMode} options={[["file", t("tabFile")], ["path", t("tabPath")], ["url", t("tabUrl")]]} />
+        <Seg label="Source" value={mode} onChange={setMode} options={[["file", t("tabFile")], ["path", t("tabPath")], ["url", t("tabUrl")], ["live", t("tabLive")]]} />
 
         <div className="mt-3">
           {mode === "file" && (
@@ -134,6 +136,19 @@ export default function NewProject() {
               <input className="field mt-1.5" placeholder="https://www.youtube.com/watch?v=…" value={url} onChange={(e) => setUrl(e.target.value)} />
             </label>
           )}
+          {mode === "live" && (
+            <div className="space-y-4">
+              <label className="block">
+                <span className="label">{t("liveLink")}</span>
+                <input className="field mt-1.5" placeholder="https://www.youtube.com/live/…  ·  https://www.twitch.tv/…" value={url} onChange={(e) => setUrl(e.target.value)} />
+              </label>
+              <div>
+                <div className="label mb-1.5">{t("liveFrom")}</div>
+                <Seg label={t("liveFrom")} value={liveFrom} onChange={setLiveFrom} options={[["start", t("liveFromStart")], ["now", t("liveFromNow")]]} />
+              </div>
+              <p className="text-xs text-mute">{t("liveHint")}</p>
+            </div>
+          )}
         </div>
 
         <label className="mt-4 flex items-start gap-2.5 rounded-xl border border-line bg-bg p-3 text-sm">
@@ -161,8 +176,8 @@ export default function NewProject() {
             <Seg label={t("length")} value={preset} onChange={setPreset} options={[["punchy", t("punchy")], ["standard", t("standard")], ["story", t("story")], ["auto", t("autoLen")]]} /></div>
           <div><div className="label mb-1.5">{t("style")}</div>
             <Seg label={t("style")} value={style} onChange={setStyle} options={STYLE_OPTIONS} /></div>
-          <div><div className="label mb-1.5">{t("count")}</div>
-            <Seg label={t("count")} value={count} onChange={setCount} options={[[3, "3"], [5, "5"], [10, "10"]]} /></div>
+          {mode !== "live" && <div><div className="label mb-1.5">{t("count")}</div>
+            <Seg label={t("count")} value={count} onChange={setCount} options={[[3, "3"], [5, "5"], [10, "10"]]} /></div>}
           <label className="block sm:col-span-2"><span className="label">{t("topic")}</span>
             <input className="field mt-1.5" placeholder={t("topicPh")} value={topic} onChange={(e) => setTopic(e.target.value)} /></label>
         </div>
@@ -175,10 +190,10 @@ export default function NewProject() {
         {error && <p role="alert" className="mt-4 rounded-lg border border-bad/40 bg-bad/10 px-3 py-2 text-sm text-bad">{error}</p>}
 
         <button className="btn btn-primary mt-5 w-full py-3 text-base" disabled={busy || !rights || !hasInput} onClick={submit}>
-          {busy && progress !== null && progress < 1 ? `${t("uploading")} ${Math.round(progress * 100)}%` : t("generate")}
+          {busy && progress !== null && progress < 1 ? `${t("uploading")} ${Math.round(progress * 100)}%` : t(mode === "live" ? "liveStart" : "generate")}
         </button>
         {!busy && (!hasInput || !rights) && (
-          <p className="mt-2 text-center text-xs text-mute">{!hasInput ? t(mode === "file" ? "needFile" : mode === "path" ? "needPath" : "needUrl") : t("needRights")}</p>
+          <p className="mt-2 text-center text-xs text-mute">{!hasInput ? t(mode === "file" ? "needFile" : mode === "path" ? "needPath" : mode === "live" ? "needLive" : "needUrl") : t("needRights")}</p>
         )}
         {busy && progress !== null && (
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-panel2"><div className="h-full bg-accent transition-all" style={{ width: `${progress * 100}%` }} /></div>

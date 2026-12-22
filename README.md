@@ -47,6 +47,9 @@ Everything runs locally; only short text prompts go to the AI model you choose (
   more accurate than Whisper, especially in Greek, and many times faster on a Mac. Whisper (local) and Groq (cloud) remain as options
 - An AI "director" scores every candidate on hook, clarity, payoff, emotion, pacing, value, loop and visual
   (weighted 0–100), explains *why*, flags risks, and re-cuts the start and end on word boundaries
+- **Live streams**: paste the link of a stream that is on right now (YouTube, Twitch, or Kick when it lets apps in). It
+  goes through what was streamed so far (up to 6 hours), keeps watching, and makes clips in the background until you press
+  Stop. Needs about 2–3 GB of disk space per hour at 1080p
 - **Gaming / stream mode**: a "hype" curve from loudness spikes, on-screen action, live-chat bursts and shouted
   reactions finds the plays worth clipping, even in 6-hour streams
 - Topic search ("find moments about pricing"), clip length presets, 3 / 5 / 10 clips

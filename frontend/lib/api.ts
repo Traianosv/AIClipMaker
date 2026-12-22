@@ -68,7 +68,9 @@ export async function upload<T>(path: string, file: File): Promise<T> {
   return api<T>(`${path}${path.includes("?") ? "&" : "?"}name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
 }
 export type Stage = { name: string; status: string; progress: number; seconds?: number; model?: string; engine?: string; count?: number;
-  started_at?: number; note?: string; estimate?: boolean; expect_s?: number };
+  started_at?: number; note?: string; estimate?: boolean; expect_s?: number;
+  // live streams only
+  state?: string; recorded?: number; analysed?: number; behind?: number; stopping?: boolean; no_past?: boolean; bytes?: number; disk_free?: number };
 export type Job = {
   id: string; status: string; stage: string; error?: string; message?: string; created_at: number;
   options: Record<string, unknown>; stage_list: Stage[]; overall?: number; started_at?: number | null; disk_bytes?: number;

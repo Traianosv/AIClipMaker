@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import brands, db, keys, llm, mcp_server, social, studio
-from .pipeline import analysis, captions, render, runner
+from .pipeline import analysis, captions, live, render, runner
 from .pipeline.media import MediaError
 from .settings import CLIPS, FFMPEG, JOBS, SOURCES, UPLOADS, env
 
@@ -111,6 +111,7 @@ class SourceIn(BaseModel):
     upload_id: str | None = None
     local_path: str | None = None
     youtube_url: str | None = None
+    live: bool = False                # youtube_url is a stream that is on right now (YouTube, Twitch, Kick)
     rights_attested: bool = False
 
 
@@ -138,7 +139,12 @@ def create_source(body: SourceIn):
         raise HTTPException(400, "Confirm that you own this video or have written permission to use it.")
     sid = db.new_id("src")
     row = {"id": sid, "rights_attested_at": db.now(), "created_at": db.now()}
-    if body.youtube_url:
+    if body.live:
+        url = (body.youtube_url or "").strip()
+        if not live.URL_RE.match(url):
+            raise HTTPException(400, "Paste the link of a live stream on YouTube, Twitch or Kick.")
+        row.update(origin="live", youtube_url=url, name=url)
+    elif body.youtube_url:
         if not re.match(r"https?://(www\.|m\.)?(youtube\.com/watch\?v=|youtu\.be/|youtube\.com/shorts/)[\w\-]{6,}", body.youtube_url.strip()):
             raise HTTPException(400, "That does not look like a YouTube video URL.")
         row.update(origin="youtube_url", youtube_url=body.youtube_url.strip(), name=body.youtube_url.strip())
@@ -183,12 +189,14 @@ class AnalyzeIn(BaseModel):
     private: bool = False
     mode: str = "ai"                  # ai = full scoring pipeline | moments = cut the Gemini moments as-is
     content: str = "talk"             # talk = speech-driven | gaming = hype peaks, stream layout, long streams
+    live_from: str = "start"          # live streams: start = also what was streamed so far | now
 
 
 @app.post("/v1/sources/{sid}/analyze")
 def analyze(sid: str, body: AnalyzeIn):
-    _404(db.get("sources", sid), "source")
+    src = _404(db.get("sources", sid), "source")
     opts = body.model_dump()
+    opts["live"] = src.get("origin") == "live" and not src.get("path")      # already recorded: an ordinary video
     opts["max_clips"] = max(1, min(10, body.max_clips))
     opts["topic"] = (body.topic or "").strip() or None
     jid = db.new_id("job")
@@ -250,7 +258,7 @@ def delete_job(jid: str):
     with "Local file" live outside data/ and are never touched."""
     job = _404(db.get("jobs", jid), "job")
     if job["status"] in ("queued", "running"):
-        raise HTTPException(409, "This project is still processing. Wait until it finishes, then delete it.")
+        raise HTTPException(409, "This project is still working. Stop it or wait until it finishes, then delete it.")
     freed = _dir_bytes(JOBS / jid)
     for c in db.query("SELECT id FROM clips WHERE job_id=?", [jid]):
         busy = db.query("SELECT id FROM renders WHERE clip_id=? AND status IN ('queued','rendering')", [c["id"]])
@@ -298,6 +306,15 @@ async def job_events(jid: str):
             await asyncio.sleep(1.0)
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/v1/jobs/{jid}/stop")
+def stop_job(jid: str):
+    """Stop watching a live stream. What was recorded is kept and becomes a normal project."""
+    job = _404(db.get("jobs", jid), "job")
+    if job["status"] != "running" or not runner.stop_live(jid):
+        raise HTTPException(400, "This project is not watching a live stream.")
+    return get_job(jid)
 
 
 @app.post("/v1/jobs/{jid}/retry")
@@ -550,6 +567,8 @@ def clip_thumb(cid: str):
 def more_like_this(cid: str):
     clip = _404(db.get("clips", cid), "clip")
     job = db.get("jobs", clip["job_id"])
+    if (job.get("options") or {}).get("live") and job["status"] == "running":
+        raise HTTPException(409, "Stop watching the stream first.")
     meta = clip.get("meta") or {}
     opts = {**(job.get("options") or {}), "topic": f"{meta.get('title') or ''} — {meta.get('why') or ''}".strip(" —")}
     return analyze(clip["source_id"], AnalyzeIn(**opts))

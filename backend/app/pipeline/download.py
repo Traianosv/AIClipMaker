@@ -48,6 +48,7 @@ def youtube(url: str, out_dir: Path, progress: Callable[[float], None] = lambda 
         "retries": 5,
         "fragment_retries": 5,
         "overwrites": True,
+        "match_filter": yt_dlp.utils.match_filter_func("!is_live"),      # a running stream would download forever
     }
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
@@ -58,6 +59,8 @@ def youtube(url: str, out_dir: Path, progress: Callable[[float], None] = lambda 
             raise DownloadError("YouTube only shows this video to signed-in users (private, members-only or "
                                 "age-restricted). Download it from YouTube Studio and upload the file instead.") from e
         raise DownloadError("Could not download this video: " + msg.replace("ERROR: ", "")[:300]) from e
+    if info and info.get("is_live"):
+        raise DownloadError("This stream is still live. Use the Live stream tab to make clips while it runs.")
     files = sorted(out_dir.glob("video.*"), key=lambda f: f.stat().st_size, reverse=True)
     files = [f for f in files if f.suffix in (".mp4", ".mkv", ".webm", ".mov")]
     if not files:

@@ -135,6 +135,7 @@ def _chunked(wav: Path, language: str | None, tag: str, fn: Callable, progress: 
     else:
         bounds = _chunk_bounds(pcm, rate)
     words: list[dict] = []
+    seen = None
     for i, (a, b) in enumerate(bounds):
         part = cache / (f"r_{a}_{b}.json" if ranges else f"chunk_{i:03d}.json")
         if part.exists():
@@ -142,11 +143,13 @@ def _chunked(wav: Path, language: str | None, tag: str, fn: Callable, progress: 
         else:
             res = fn(pcm[a:b].astype(np.float32) / 32768.0, language)
             part.write_text(json.dumps(res, ensure_ascii=False))
-        language = language or res.get("language")      # detect once, then keep it for the whole file
+        seen = seen or res.get("language")
+        if not language and res.get("language") != "other":      # detect once, then keep it for the whole file
+            language = res.get("language")
         off = a / rate
         words += [{**w, "start": w["start"] + off, "end": w["end"] + off} for w in res["words"]]
         progress((i + 1) / len(bounds))
-    return {"engine": tag, "language": language, "words": words}
+    return {"engine": tag, "language": language or seen, "words": words}
 
 
 def _mlx(wav: Path, language: str | None, progress: Callable[[float], None] = lambda p: None,

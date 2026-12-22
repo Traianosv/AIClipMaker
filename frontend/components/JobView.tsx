@@ -4,6 +4,7 @@ import { API, api, Clip, ExportOptions, fmtTime, Job, Render, Scores } from "@/l
 import { TKey, useT } from "@/lib/i18n";
 import { go } from "./App";
 import Icon from "./Icons";
+import LivePanel from "./LivePanel";
 import Player from "./Player";
 
 const CRITERIA: [keyof Scores, TKey, number][] = [
@@ -260,7 +261,7 @@ export default function JobView({ id }: { id: string }) {
   }, [isRunning]);
   useEffect(() => {
     const base = "AI Clip Maker";
-    document.title = isRunning && job ? `${pct(job.overall ?? 0)}% · ${base}` : base;
+    document.title = isRunning && job ? job.options.live ? `● LIVE · ${base}` : `${pct(job.overall ?? 0)}% · ${base}` : base;
     return () => { document.title = base; };
   }, [isRunning, job]);
 
@@ -317,12 +318,13 @@ export default function JobView({ id }: { id: string }) {
             {job.options.topic ? ` · “${job.options.topic}”` : ""}
           </p>
         </div>
-        {job.status === "done" && clips.length > 0 && !chosen && (
+        {(job.status === "done" || !!job.options.live) && clips.some((c) => c.preview_status === "ready") && !chosen && (
           <button className="btn" onClick={() => setChosen(new Set(clips.filter((c) => c.preview_status === "ready").map((c) => c.id)))}><Icon name="check" /> {t("selectClips")} · ZIP</button>
         )}
       </div>
 
-      {(running || job.status === "failed") && (
+      {running && !!job.options.live && <LivePanel job={job} clips={clips.length} onChange={setJob} />}
+      {((running && !job.options.live) || job.status === "failed") && (
         <section className="card p-5" aria-live="polite">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
             <div>
@@ -384,7 +386,7 @@ export default function JobView({ id }: { id: string }) {
       )}
 
       {job.status === "needs_file" && <MakeClips id={id} onStart={() => setTick((n) => n + 1)} />}
-      {job.status === "done" && job.message && <p className="rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-warn">{job.message}</p>}
+      {job.status === "done" && job.message && <p className="rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-warn">{job.message.startsWith("live_") ? t(job.message as TKey) : job.message}</p>}
       {job.status === "done" && clips.length === 0 && <p className="card p-5 text-mute">{t("noClips")}</p>}
 
       {chosen && (

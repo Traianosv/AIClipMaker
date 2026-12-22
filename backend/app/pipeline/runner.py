@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import queue
+import re
 import shutil
 import threading
 import time
@@ -18,7 +19,7 @@ import numpy as np
 
 from .. import db, llm
 from ..settings import CLIPS, JOBS, SOURCES
-from . import analysis, asr, captions, download, hype, media, render
+from . import analysis, asr, captions, download, hype, live, media, render
 
 log = logging.getLogger("runner")
 _jobs_q: "queue.Queue[tuple[str, str]]" = queue.Queue()
@@ -39,6 +40,8 @@ def LENGTH_PRESETS_MAX(preset: str) -> float:
 def stage_order(source: dict, opts: dict) -> list[str]:
     if opts.get("mode") == "moments" and source.get("path"):
         return MOMENT_STAGES
+    if opts.get("live"):
+        return ["live"]
     base = GAMING_STAGES if opts.get("content") == "gaming" else STAGES
     return (["download"] if source.get("youtube_url") else []) + base
 def transcribe_x() -> float:
@@ -69,6 +72,9 @@ def save_settings(values: dict) -> dict:
 def enqueue(kind: str, id_: str) -> None:
     if kind != "job":
         return _media_q.put((kind, id_))
+    if ((db.get("jobs", id_) or {}).get("options") or {}).get("live"):      # runs for hours: must not block other projects
+        threading.Thread(target=_run_one, args=("job", id_), daemon=True, name=f"live-{id_}").start()
+        return
     _jobs_q.put((kind, id_))      # one analysis at a time: Whisper and ffmpeg need the whole machine
 
 
@@ -418,9 +424,9 @@ class JobRun:
         with ThreadPoolExecutor(PREVIEW_WORKERS) as pool:
             list(pool.map(one, clips))
 
-    def _materialise(self, source: dict, ranked: list[dict], lang: str, caption_lang: str, private: bool) -> None:
+    def _materialise(self, source: dict, ranked: list[dict], lang: str, caption_lang: str, private: bool, append: bool = False) -> None:
         """Write candidates and clips to the DB (skipped on resume if already there)."""
-        if db.query("SELECT id FROM candidates WHERE job_id=? LIMIT 1", [self.id]):
+        if not append and db.query("SELECT id FROM candidates WHERE job_id=? LIMIT 1", [self.id]):
             return
         o = self.opts
         style = o.get("caption_style") or "bold_pop"
@@ -592,33 +598,270 @@ def do_render(render_id: str) -> None:
               duration_s=out["duration_s"], size_bytes=out["size_bytes"], saved_to=saved_to)
 
 
+# ---------------------------------------------------------------- live streams
+
+LIVE_BLOCK_S = 600.0       # analyse every 10 minutes: each block costs one AI request, and free keys have few per day
+LIVE_CATCH_UP_S = 1800.0   # bigger blocks while working through what was streamed before we joined
+LIVE_LEAD_S = 90.0         # look back into the previous block, so a moment on the border is not lost
+LIVE_EDGE_S = 4.0          # a moment this close to the end of a block may still be going on
+LIVE_TAIL_S = 900.0        # after Stop, finish what was recorded but not analysed only when it is this short
+LIVE_MIN_SCORE = 65.0      # nobody picks from a long list here: only make clips that are clearly good
+_live: dict[str, live.Recorder] = {}
+_heavy = threading.Lock()  # speech recognition and ffmpeg need the whole machine: one analysis at a time
+
+
+def stop_live(job_id: str) -> bool:
+    rec = _live.get(job_id)
+    if rec:
+        rec.stop()
+    return rec is not None
+
+
+def next_block(done: float, have: float, recording: bool, stopped: bool) -> tuple[float, float] | None:
+    """The next stretch of a live recording to analyse, or None when there is nothing (more) to do yet."""
+    left = have - done
+    if recording:
+        return (done, min(have, done + (LIVE_BLOCK_S if done == 0 else LIVE_CATCH_UP_S))) if left >= LIVE_BLOCK_S else None
+    if left < 20 or (stopped and left > LIVE_TAIL_S):
+        return None
+    return done, min(have, done + LIVE_CATCH_UP_S)
+
+
+def merge_words(old: list[dict], new: list[dict], seam: float) -> list[dict]:
+    """Join two transcripts that overlap: old words before the seam, new ones after it, numbered in order."""
+    out = [w for w in old if w["start"] < seam] + [w for w in new if w["start"] >= seam]
+    return [{**w, "i": i} for i, w in enumerate(out)]
+
+
+class LiveRun(JobRun):
+    """Watch a stream: one thread records, this one analyses it block by block and makes clips as it goes."""
+
+    def progress(self, name: str, p: float) -> None:
+        pass      # there is no end to count towards
+
+    def note(self, name: str, msg: str) -> None:
+        self._set(note=msg[:140])
+
+    def _set(self, **kv) -> None:
+        with self._lock:
+            self.stages["live"].update(kv)
+        self._save()
+
+    def run(self) -> None:
+        source = db.get("sources", self.job["source_id"])
+        self.sdir = source_dir(source["id"])
+        prev = self.stages.get("live") or {}
+        self.stages = {"live": {"status": "running", "progress": 0, "started_at": prev.get("started_at") or round(time.time(), 1),
+                                "state": "opening", "analysed": prev.get("analysed", 0.0), "recorded": prev.get("recorded", 0.0)}}
+        self._save(status="running", stage="live", error=None, message=None)
+        rec = live.Recorder(source["youtube_url"], self.sdir / "live", self.opts.get("live_from") != "now")
+        _live[self.id] = rec
+        try:
+            if not rec.load():
+                rec.start()
+                db.update("sources", source["id"], name=re.sub(r" \d{4}-\d\d-\d\d \d\d:\d\d$", "", rec.info.get("title") or source["name"]))
+                self._set(state="recording", no_past=bool(rec.info.get("no_past")))
+            self._watch(source, rec)
+        finally:
+            rec.stop()
+            _live.pop(self.id, None)
+
+    def _beat(self, source: dict, rec: live.Recorder) -> None:
+        """Keep the length and the numbers on screen current while a block is being analysed."""
+        while self.id in _live:
+            have = rec.duration
+            if have and have != source.get("duration_s"):
+                if not source.get("path"):
+                    info = media.probe(self.sdir / "live" / rec.pieces[0]["file"])
+                    first = {"path": str(rec.path), "fps": info["fps"], "width": info["width"], "height": info["height"]}
+                    db.update("sources", source["id"], **first)
+                    source.update(first)
+                db.update("sources", source["id"], duration_s=have)
+                source["duration_s"] = have
+            size = sum((self.sdir / "live" / p["file"]).stat().st_size for p in list(rec.pieces))
+            self._set(recorded=round(have, 1), bytes=size, disk_free=shutil.disk_usage(self.sdir).free, behind=round(rec.behind), recording=rec.running, stopping=rec._stop.is_set())
+            time.sleep(2)
+
+    def _watch(self, source: dict, rec: live.Recorder) -> None:
+        threading.Thread(target=self._beat, args=(source, rec), daemon=True, name=f"beat-{self.id}").start()
+        done = float(self.stages["live"]["analysed"])
+        failures = 0
+        while True:
+            recording = rec.running
+            stopped = rec._stop.is_set() or rec.reason == "interrupted"
+            if stopped and recording:          # the recorder is writing its last piece
+                time.sleep(0.5)
+                continue
+            block = next_block(done, rec.duration, recording, stopped)
+            if block is None or not source.get("path"):
+                if not recording and (block is None or not rec.pieces):
+                    break
+                time.sleep(1)
+                continue
+            self._set(state="waiting")
+            with _heavy:
+                try:
+                    self._block(source, rec, *block, final=not recording and block[1] >= rec.duration - 1)
+                    failures = 0
+                except Exception as e:         # one bad block must not end hours of recording
+                    failures += 1
+                    log.error("live block %s failed: %s\n%s", block, e, traceback.format_exc())
+                    if failures >= 3:
+                        raise
+            done = block[1]
+            self._set(state="recording" if rec.running else "finishing", analysed=round(done, 1), note=None)
+        if rec.reason == "error" and not rec.pieces:
+            raise live.LiveError(rec.error or "The stream could not be recorded.")
+        clips = db.query("SELECT * FROM clips WHERE job_id=? AND preview_status!='ready'", [self.id])
+        if clips:
+            self._previews(clips)
+        (self.sdir / "live" / "window.wav").unlink(missing_ok=True)
+        self.stages["live"].update(status="done", progress=1.0, state="done", recorded=round(rec.duration, 1),
+                                   recording=False, seconds=round(time.time() - self.stages["live"]["started_at"], 1))
+        code = {"disk": "live_disk", "limit": "live_limit", "error": "live_error", "interrupted": "live_interrupted"}.get(rec.reason)
+        if not code and rec.reason == "stopped" and rec.duration - done > 60:
+            code = "live_partial"
+        _live.pop(self.id, None)
+        db.update("sources", source["id"], duration_s=rec.duration or None)
+        self._save(status="done", stage="done", progress=1.0, finished_at=db.now(), message=code)
+
+    def _block(self, source: dict, rec: live.Recorder, a: float, b: float, final: bool) -> None:
+        o = self.opts
+        private, preset = bool(o.get("private")), o.get("length_preset") or "standard"
+        gaming = o.get("content") == "gaming"
+        path, off, dur = rec.window(max(0.0, a - LIVE_LEAD_S), b)
+        src = str(path)
+        log.info("job %s live block %.0f-%.0f s", self.id, a, b)
+        self._set(state="listening", block=[round(a), round(b)])
+        wav = self.sdir / "live" / "window.wav"
+        media.extract_audio(src, wav)
+        energy = media.audio_energy(wav)
+
+        tfile = self.sdir / "transcript_live.json"
+        old = json.loads(tfile.read_text()) if tfile.exists() else {"words": [], "language": None}
+        try:
+            tr = asr.transcribe(wav, dur, old["language"] or o.get("language") or "auto", private, allow_silent=True)
+        except asr.UnsupportedLanguage:        # a song or a foreign guest: nothing to caption in this block
+            tr = {"engine": "", "language": old["language"] or "en", "words": []}
+        words = tr["words"]
+        lang = tr["language"]
+        shifted = [{**w, "start": round(w["start"] + off, 3), "end": round(w["end"] + off, 3)} for w in words]
+        merged = merge_words(old["words"], shifted, max(off, a - LIVE_EDGE_S))      # clips end before this: their words keep their numbers
+        tfile.write_text(json.dumps({"engine": tr["engine"], "language": lang if len(words) >= 20 else old["language"], "words": merged},
+                                    ensure_ascii=False))
+        db.update("sources", source["id"], language=lang)
+
+        self._set(state="thinking")
+        sents: list[dict] = []
+        hd: dict = {}
+        if gaming:
+            hd = hype.hype_curve(energy, dur, src, None, words=words, motion=hype.motion_series(src, dur))
+            pk = hype.peaks(hd["hype"], max(6, int(dur / 60)), min_gap=35)
+            cands = analysis.gaming_candidates(hype.windows(pk, preset, dur, words), words, dur, cap=60)
+        else:
+            sents = analysis.split_sentences(words) if len(words) >= 8 else []
+            cands = analysis.generate_candidates(sents, energy, preset, dur, None) if sents else []
+            for c in cands:
+                c["pre"] = analysis._heuristic(c, energy)
+        mine = db.query("SELECT start, end FROM clips WHERE job_id=?", [self.id])
+        finalists = pick_live(cands, off, a, dur, final, mine, keep=max(6, min(20, round((b - a) / 90))))
+        if not finalists:
+            return
+
+        caption_lang = o.get("caption_lang") or lang
+        caption_lang = lang if caption_lang == "source" else caption_lang
+        llm.set_status(lambda m: self.note("live", m))
+        ai = True
+        try:
+            if gaming:
+                clips, _ = analysis.director_gaming(finalists, words, hd, lang, caption_lang, preset, o.get("topic"), private)
+            else:
+                vis = media.quick_visuals(src, {c["id"]: (c["start"], c["end"]) for c in finalists})
+                clips, _ = analysis.director(finalists, sents, words, energy, vis, lang, caption_lang, preset, o.get("topic"), private)
+        except llm.LLMError as e:
+            log.error("live director failed on every model: %s", e)
+            clips, ai = analysis.heuristic_director(finalists), False
+        finally:
+            llm.set_status(None)
+        by_id = {c["id"]: c for c in finalists}
+        results = []
+        for d in clips:
+            cand = by_id.get(d.clip_id)
+            if cand is None:
+                continue
+            if gaming:
+                s, e = analysis.recut_time(d, cand, words, preset, dur)
+            else:
+                s, e, _, _ = analysis.recut(d, cand, sents, words, preset)
+            results.append({**d.model_dump(), "start": round(s + off, 3), "end": round(e + off, 3),
+                            "text": " ".join(w["text"] for w in words if s - 0.05 <= w["start"] and w["end"] <= e + 0.05)})
+        top = max(1, math.ceil((b - a) / LIVE_BLOCK_S * 2)) if ai else 1
+        ranked = analysis.rank(results, top, **({"veto": analysis.GAMING_VETO} if gaming else {}))
+        for r in ranked:
+            if ai and r.get("rank") and r["total"] < LIVE_MIN_SCORE:
+                r["status"] = "below_cut"
+                del r["rank"]
+        self._materialise(source, ranked, lang, caption_lang, private, append=True)
+        everyone = db.query("SELECT id, meta FROM clips WHERE job_id=?", [self.id])
+        for n, c in enumerate(sorted(everyone, key=lambda c: -(c["meta"].get("total") or 0)), 1):
+            db.update("clips", c["id"], rank=n)
+        fresh = db.query("SELECT * FROM clips WHERE job_id=? AND preview_status='pending'", [self.id])
+        if fresh:
+            self._set(state="cutting", note=None)
+            self._previews(fresh)
+
+
+def pick_live(cands: list[dict], off: float, since: float, dur: float, final: bool, taken: list[dict], keep: int) -> list[dict]:
+    """Candidates of one live block worth an AI look: finished, not seen in the previous block, not already a clip."""
+    out: list[dict] = []
+    for c in sorted(cands, key=lambda c: -c["pre"]):
+        if not final and c["end"] > dur - LIVE_EDGE_S:             # may still be going on: the next block sees all of it
+            continue
+        if since > 0 and c["end"] + off <= since - LIVE_EDGE_S:    # the previous block had its chance with this one
+            continue
+        s, e = c["start"] + off, c["end"] + off
+        if any(min(e, t["end"]) - max(s, t["start"]) > 0.3 * (e - s) for t in taken):
+            continue
+        if all(analysis._iou(c, p) < 0.5 for p in out):
+            out.append(c)
+        if len(out) >= keep:
+            break
+    return sorted(out, key=lambda c: c["start"])
+
+
+def _run_one(kind: str, id_: str) -> None:
+    try:
+        if kind == "job":
+            job = db.get("jobs", id_)
+            if job and job["status"] in ("queued", "running"):
+                if (job.get("options") or {}).get("live"):
+                    LiveRun(job).run()
+                else:
+                    with _heavy:
+                        JobRun(job).run()
+        elif kind == "preview":
+            do_preview(id_)
+        elif kind == "render":
+            do_render(id_)
+    except Exception as e:
+        log.error("%s %s failed: %s\n%s", kind, id_, e, traceback.format_exc())
+        msg = str(e)[:800]
+        if kind == "job":
+            code = "no_speech" if isinstance(e, asr.NoSpeech) else "unsupported_language" if isinstance(e, asr.UnsupportedLanguage) else "error"
+            job = db.get("jobs", id_) or {}
+            stages = job.get("stages") or {}
+            for s in stages.values():
+                if s.get("status") == "running":
+                    s["status"] = "failed"
+            db.update("jobs", id_, status="failed", error=msg, message=code, stages=stages, finished_at=db.now())
+        elif kind == "render":
+            db.update("renders", id_, status="failed", error=msg)
+
+
 def _worker(q: "queue.Queue[tuple[str, str]]") -> None:
     while True:
-        kind, id_ = q.get()
-        try:
-            if kind == "job":
-                job = db.get("jobs", id_)
-                if job and job["status"] in ("queued", "running"):
-                    JobRun(job).run()
-            elif kind == "preview":
-                do_preview(id_)
-            elif kind == "render":
-                do_render(id_)
-        except Exception as e:
-            log.error("%s %s failed: %s\n%s", kind, id_, e, traceback.format_exc())
-            msg = str(e)[:800]
-            if kind == "job":
-                code = "no_speech" if isinstance(e, asr.NoSpeech) else "unsupported_language" if isinstance(e, asr.UnsupportedLanguage) else "error"
-                job = db.get("jobs", id_) or {}
-                stages = job.get("stages") or {}
-                for s in stages.values():
-                    if s.get("status") == "running":
-                        s["status"] = "failed"
-                db.update("jobs", id_, status="failed", error=msg, message=code, stages=stages, finished_at=db.now())
-            elif kind == "render":
-                db.update("renders", id_, status="failed", error=msg)
-        finally:
-            q.task_done()
+        _run_one(*q.get())
+        q.task_done()
 
 
 def start() -> None:
