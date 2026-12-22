@@ -86,6 +86,8 @@ The app never sends a stored key back to the browser. You can also copy `.env.ex
   (weighted 0–100), explains *why*, flags risks, and re-cuts the start and end on word boundaries
 - **Gaming / stream mode**: a "hype" curve from loudness spikes, on-screen action, live-chat bursts and shouted
   reactions finds the plays worth clipping, even in 6-hour streams
+- **Most replayed**: for YouTube links, the parts viewers went back to most always reach the AI director, which still has to
+  find them good enough (new and small videos have no such data)
 - Topic search ("find moments about pricing"), clip length presets, 3 / 5 / 10 clips
 - English and Greek, including translated captions
 
@@ -109,7 +111,7 @@ The app never sends a stored key back to the browser. You can also copy `.env.ex
 
 **✏️ Quick edit**
 - Live 9:16 preview that matches the export frame for frame
-- Drag and resize captions and the hook headline; caption styles, colours, outline or box, word-by-word highlight
+- Captions and the headline keep clear of the speaker's face by themselves, and you can drag and resize both; caption styles, colours, outline or box, word-by-word highlight
 - Colour grade: brightness, contrast, saturation, warmth, tint, sharpen, vignette and one-click looks
 - Transcript editing: cut words, fix typos, trim start and end, remove silences and filler words, punch-ins
 
@@ -126,7 +128,11 @@ The app never sends a stored key back to the browser. You can also copy `.env.ex
 ## Videos from a script
 
 No footage? Choose **Video from a script** on the home page, paste what the video should say (English or Greek, up to about
-3 minutes) and press **Make the video**. In a minute or two you have a vertical video with:
+3 minutes) and press **Make the video**.
+
+![Video from a script: topic box, script, narrator voices, caption style, voice speed and music](docs/screenshots/script.png)
+
+In a minute or two you have a vertical video with:
 
 - a **narrator**: 8 Google Gemini voices, or your Mac's own voice, which is made on your computer
 - **stock footage** from Pexels for every sentence, picked by the AI from the meaning of the whole script
@@ -135,6 +141,8 @@ No footage? Choose **Video from a script** on the home page, paste what the vide
 No script yet? Type a topic and let the AI write a first version for you to edit. Read it before you use it: AI can get facts wrong.
 Don't like a picture? Under **Scenes**, get another one or type what you want to see. The result is a normal clip:
 open it in the Studio, export it or schedule it.
+
+![The finished video next to its scenes, each with its text, search words and an Another video button](docs/screenshots/script-scenes.png)
 
 It needs a free Pexels key, one AI key (Gemini or OpenRouter), and Gemini for its voices.
 The idea comes from [MoneyPrinterTurbo](https://github.com/harry0703/MoneyPrinterTurbo); the code here is our own.
@@ -219,7 +227,7 @@ moments that talk about something you can see, and the app covers them with shor
 | **Brand presets** | **AI assistants (MCP)** |
 | ![Brand presets](docs/screenshots/brands.png) | ![Settings: AI assistants](docs/screenshots/assistants.png) |
 
-<sub>Demo footage is a synthetic video made for this README (text-to-speech voice over animated gradients); the music bed and sticker were generated for it too.
+<sub>The script example uses real stock footage from Pexels, credited in the picture. The other demo footage is a synthetic video made for this README (text-to-speech voice over animated gradients); the music bed and sticker were generated for it too.
 The channels, the live stream, the posted clips and all view counts are made-up examples shown in the real app, and the reaction picture is a drawing.</sub>
 
 ## Transcription engines
