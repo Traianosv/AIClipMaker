@@ -42,6 +42,12 @@ export function ExportButton({ clip, onChange, big = false, options }: { clip: C
   // an export made before the latest edits is out of date (the server compares the edits it was made from)
   const [stale, setStale] = useState(clip.renders[0]?.current === false);
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const post = [clip.meta.title, (clip.meta.hashtags ?? []).join(" ")].filter(Boolean).join("\n\n");
+  const copyPost = async () => {
+    try { await navigator.clipboard.writeText(post); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+    catch { setError(t("copyFailed")); }
+  };
   const editsKey = JSON.stringify([clip.start, clip.end, clip.edits, clip.caption_style, clip.caption_lang, clip.meta.title, clip.meta.hashtags, options]);
   const first = useRef(editsKey);
   useEffect(() => { if (editsKey !== first.current) setStale(true); }, [editsKey]);
@@ -79,6 +85,7 @@ export function ExportButton({ clip, onChange, big = false, options }: { clip: C
         <>
           <a className={`${cls} btn-primary`} href={`${API}/v1/renders/${render!.id}/download?kind=kit`}>↓ {t("downloadKit")}</a>
           <a className={cls} href={`${API}/v1/renders/${render!.id}/download?kind=mp4`}>↓ {t("downloadMp4")}</a>
+          {post && <button type="button" className={big ? cls : "btn w-full"} onClick={copyPost} title={post}><Icon name="copy" size={15} /> {copied ? t("copied") : t("copyPost")}</button>}
           {big && <div className="flex gap-2">{(["srt", "ass", "json"] as const).map((k) => (
             <a key={k} className="btn flex-1 text-xs uppercase" href={`${API}/v1/renders/${render!.id}/download?kind=${k}`}>{k}</a>))}</div>}
         </>

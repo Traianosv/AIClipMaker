@@ -15,7 +15,7 @@ from typing import Callable
 from .. import studio
 from ..settings import FFMPEG, SOURCES
 from . import captions as cap
-from . import react
+from . import place, react
 from .media import MediaError, analyse_visual, detect_facecam, grab_frame
 
 log = logging.getLogger("render")
@@ -386,6 +386,7 @@ def render_preview(source: dict, clip: dict, out_dir: Path, progress: Callable[[
     visual["react"] = _react_plan(clip, source, visual, t0, t1)
     (out_dir / "visual.json").write_text(json.dumps({"t0": t0, "t1": t1, **visual}))
     layout = resolve_layout(clip, source, visual, t0, t1)
+    layout_t = dict(layout)          # still in the video's own time
     keys = [(round(t - t0, 3), x) for t, x in layout["keys"]]
     if layout["mode"] == "react":
         layout |= {"fps": 30, "segs": [{**s, "a": s["a"] - t0, "b": s["b"] - t0} for s in layout["segs"]]}
@@ -396,7 +397,8 @@ def render_preview(source: dict, clip: dict, out_dir: Path, progress: Callable[[
                  *_venc(True), "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", "preview.mp4"],
                 out_dir, t1 - t0, progress)
     grab_frame(out_dir / "preview.mp4", min(clip["start"] - t0 + 1.0, t1 - t0 - 0.1), out_dir / "thumb.jpg")
-    return {"preview_start": t0, "preview_end": t1, "layout": {"mode": layout["mode"], "face_ratio": visual.get("face_ratio"),
+    spot = place.positions(layout_t, visual, clip["start"], clip["end"], source["width"] / source["height"])
+    return {"preview_start": t0, "preview_end": t1, "place": spot, "layout": {"mode": layout["mode"], "face_ratio": visual.get("face_ratio"),
                                                               "two_face_ratio": visual.get("two_face_ratio"),
                                                               "facecam": visual.get("facecam"),
                                                               **({"react": visual["react"]} if layout["mode"] == "react" else {})}}

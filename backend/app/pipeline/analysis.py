@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import llm
 from ..greek import WARMUPS, bare, ends_sentence
 from ..settings import HARD_MIN_S, LENGTH_PRESETS, VETO, WEIGHTS
+from . import replay
 from .media import energy_between
 
 log = logging.getLogger("analysis")
@@ -43,7 +44,7 @@ def _window(sents: list[dict], s: int, target: float, max_len: float) -> int | N
 
 
 def generate_candidates(sents: list[dict], energy: dict, preset: str, duration: float,
-                        moments: list[dict] | None = None) -> list[dict]:
+                        moments: list[dict] | None = None, replayed: list[dict] | None = None) -> list[dict]:
     cfg = LENGTH_PRESETS.get(preset, LENGTH_PRESETS["standard"])
     lo, hi = max(HARD_MIN_S, cfg["min"]), cfg.get("soft_max", cfg["max"])
     seen: dict[tuple[int, int], dict] = {}
@@ -81,6 +82,14 @@ def generate_candidates(sents: list[dict], energy: dict, preset: str, duration: 
         e = min(range(s, len(sents)), key=lambda j: abs(sents[j]["end"] - m["end"]))
         add(s, e, "gemini")
 
+    # 3. The parts YouTube viewers replayed most: a clip from every sentence that starts in one (8 s apart).
+    for p in replayed or []:
+        last = -99.0
+        for s, sn in enumerate(sents):
+            if p["start"] - 3 <= sn["start"] < p["end"] and sn["start"] - last >= 8:
+                last = sn["start"]
+                add(s, _window(sents, s, mid, hi), "replay")
+
     cands = sorted(seen.values(), key=lambda c: (c["start"], c["end"]))
     cap = max(40, int(150 * duration / 3600))
     if len(cands) > cap:  # keep anchors, thin the sliding windows evenly
@@ -93,6 +102,9 @@ def generate_candidates(sents: list[dict], energy: dict, preset: str, duration: 
     for n, c in enumerate(cands, 1):
         c["id"] = f"c_{n:03d}"
         c["text"] = " ".join(sents[k]["text"] for k in range(c["s"], c["e"] + 1))
+        part = replay.hit(c["start"], c["end"], replayed or [])
+        if part:
+            c["replay"] = {"part": part["start"], "value": part["value"]}
     return cands
 
 
@@ -159,12 +171,20 @@ def prefilter(cands: list[dict], energy: dict, lang: str, topic: str | None, pri
         scores, model_used = {}, "heuristic"
     for c in cands:
         c["pre"] = round(scores.get(c["id"], _heuristic(c, energy)), 1)
+    order = sorted(cands, key=lambda c: -c["pre"])
+    # The best cut of every most-replayed part always reaches the director; it is not told about the graph
+    # there (that only inflated its scores), so the cut has to win on what is said in it.
+    # (Not when the user asked for a topic and the cut is about something else.)
+    best: dict[float, dict] = {}
+    for c in order:
+        if c.get("replay") and not (topic and c["pre"] < 40):
+            best.setdefault(c["replay"]["part"], c)
     picked: list[dict] = []
-    for c in sorted(cands, key=lambda c: -c["pre"]):
-        if all(_iou(c, p) < 0.6 for p in picked):
-            picked.append(c)
+    for c in [*best.values(), *order]:
         if len(picked) >= keep:
             break
+        if all(_iou(c, p) < 0.6 for p in picked):
+            picked.append(c)
     return sorted(picked, key=lambda c: c["start"]), model_used
 
 

@@ -63,8 +63,13 @@ def clean_cap(d: dict) -> dict:
 
 
 def effective_style(style_id: str, edits: dict | None = None) -> dict:
-    """Preset style + the clip's own overrides (position, size, font, colours). Used by the API, ASS writer and chunker."""
+    """Preset style + the positions found for this clip (place.py) + the user's own overrides (position, size, font, colours).
+    Used by the API, ASS writer and chunker."""
     st = {**STYLES.get(style_id, STYLES["bold_pop"]), **CAP_DEFAULTS}
+    spot = (edits or {}).get("place")
+    if spot:
+        st["hook_y"] = spot["hook_y"]          # y is the middle of the text in some styles and its bottom in others
+        st["y"] = round(spot["mid"] + (0.625 * st["size"] * st["lines"] / H if st["anchor"] == "bottom" else 0), 4)
     st.update({k: v for k, v in ((edits or {}).get("cap") or {}).items() if v is not None})
     return st
 

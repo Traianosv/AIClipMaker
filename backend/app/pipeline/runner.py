@@ -19,7 +19,7 @@ import numpy as np
 
 from .. import db, llm
 from ..settings import CLIPS, JOBS, SOURCES
-from . import analysis, asr, captions, download, hype, live, media, render
+from . import analysis, asr, captions, download, hype, live, media, render, replay
 
 log = logging.getLogger("runner")
 _jobs_q: "queue.Queue[tuple[str, str]]" = queue.Queue()
@@ -262,11 +262,16 @@ class JobRun:
 
         sents = analysis.split_sentences(words)
         preset = o.get("length_preset") or "standard"
+        fresh = self.stages.get("download", {}).get("seconds")          # just downloaded: the graph came with it
+        url = source.get("youtube_url") or ""
+        replayed = replay.peaks(download.replay_graph(url, sdir, ask=not fresh)) if url else []
         cands = self.stage("candidates", lambda p: analysis.generate_candidates(
-            sents, energy, preset, info["duration_s"], source.get("moments")), self.dir / "candidates.json")
+            sents, energy, preset, info["duration_s"], source.get("moments"), replayed), self.dir / "candidates.json")
         if not cands:
             raise RuntimeError("No sentence-complete moments of the requested length were found. Try the Auto or Punchy length preset.")
         self.stages["candidates"]["count"] = len(cands)
+        if replayed:
+            self.stages["candidates"]["model"] = f"with the {len(replayed)} most replayed parts on YouTube"
 
         pre = self.stage("prefilter", lambda p: dict(zip(("finalists", "model"), analysis.prefilter(
             cands, energy, lang, o.get("topic"), private))), self.dir / "prefilter.json", expect=25)
@@ -589,7 +594,9 @@ def _do_preview(clip_id: str, progress) -> None:
     try:
         res = render.render_preview(source, clip, CLIPS / clip_id, progress)
         changes = {}
-        edits = clip.get("edits") or {}
+        edits = (db.get("clips", clip_id) or clip).get("edits") or {}          # may have been edited while this rendered
+        if res.get("place") != edits.get("place"):
+            changes["edits"] = {**edits, "place": res.get("place")}
         if res["layout"]["mode"] == "stream" and not edits.get("cap"):
             # stream layout: captions sit on the seam between facecam and gameplay, the hook over the gameplay
             seam = render.STREAM_CAM_FRAC

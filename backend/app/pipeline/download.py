@@ -1,9 +1,12 @@
 """Download a video (YouTube, or a Twitch / Kick recording) to this computer with yt-dlp (only for videos the user owns or may use)."""
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import Callable
+
+from . import replay
 
 log = logging.getLogger("download")
 
@@ -17,7 +20,8 @@ class DownloadError(RuntimeError):
 
 def youtube(url: str, out_dir: Path, progress: Callable[[float], None] = lambda p: None,
             note: Callable[[str], None] = lambda m: None) -> dict:
-    """Returns {"path", "title", "duration_s"}. Progress counts the video stream as 90% and audio as 10%."""
+    """Returns {"path", "title", "duration_s", "replay"}; replay is YouTube's most-replayed graph, often empty.
+    Progress counts the video stream as 90% and audio as 10%."""
     import yt_dlp
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -70,7 +74,35 @@ def youtube(url: str, out_dir: Path, progress: Callable[[float], None] = lambda 
         note("Fetching the live-chat replay")
         _chat(url, out_dir)
     progress(1.0)
-    return {"path": str(files[0]), "title": info.get("title") or url, "duration_s": info.get("duration")}
+    return {"path": str(files[0]), "title": info.get("title") or url, "duration_s": info.get("duration"),
+            "replay": replay.clean(info.get("heatmap"))}
+
+
+def replay_graph(url: str, out_dir: Path, ask: bool = True) -> list[dict]:
+    """The most-replayed graph of a downloaded video. YouTube makes it only after enough people watched, so when there was none
+    at the download it is asked for again (a few seconds, no download). Best effort: [] when there is none."""
+    import yt_dlp
+    if "youtu" not in url:
+        return []
+    saved = out_dir / "download.json"
+    try:
+        info = json.loads(saved.read_text())
+    except (OSError, ValueError):
+        info = {}
+    if info.get("replay"):
+        return info["replay"]
+    if not ask:
+        return []
+    try:
+        with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True, "skip_download": True, "socket_timeout": 10, "retries": 1,
+                               "js_runtimes": {"node": {}}}) as ydl:
+            graph = replay.clean((ydl.extract_info(url, download=False) or {}).get("heatmap"))
+    except Exception as e:
+        log.info("no most-replayed graph: %s", str(e)[:200])
+        return []
+    if graph and info:
+        saved.write_text(json.dumps({**info, "replay": graph}, ensure_ascii=False))
+    return graph
 
 
 def _chat(url: str, out_dir: Path) -> None:

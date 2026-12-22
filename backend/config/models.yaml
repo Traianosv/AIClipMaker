@@ -24,6 +24,7 @@ roles:
     models:
       - gemini:gemini-3-flash-preview
       - gemini:gemini-3.8-flash
+      - gemini:gemini-3.1-flash-lite      # its own free limit; far better Greek than the models below
       - nvidia/nemotron-3-ultra-550b-a55b:free
       - nvidia/nemotron-3.5-super-vl:free
       - google/gemma-4-31b-it:free
@@ -34,6 +35,7 @@ roles:
     models:
       - gemini:gemini-3-flash-preview
       - gemini:gemini-3.8-flash
+      - gemini:gemini-3.1-flash-lite
       - google/gemma-4-31b-it:free
       - nvidia/nemotron-3-ultra-550b-a55b:free
       - openrouter/free
