@@ -3,11 +3,11 @@ import { useCallback, useEffect, useState } from "react";
 import { api, Channel, ChannelList, ChannelVideo, ClipOptions, fmtBytes, fmtTime } from "@/lib/api";
 import { Lang, TKey, useT } from "@/lib/i18n";
 import { go } from "./App";
-import { Seg, STYLE_OPTIONS } from "./NewProject";
+import { BrollCheck, Seg, STYLE_OPTIONS } from "./NewProject";
 
 const LOW_DISK = 6e9;       // the backend lets new videos wait below this (channels.FREE_VIDEO)
 const DEFAULTS: ClipOptions = { content: "talk", language: "auto", caption_lang: "source", length_preset: "standard", max_clips: 5,
-  caption_style: "bold_pop", topic: null, private: false };
+  caption_style: "bold_pop", topic: null, private: false, broll: false };
 const PLATFORM: Record<string, string> = { youtube: "YouTube", twitch: "Twitch", kick: "Kick" };
 
 function ago(ts: number, lang: Lang) {
@@ -16,7 +16,7 @@ function ago(ts: number, lang: Lang) {
   return s < 60 ? f.format(0, "second") : s < 3600 ? f.format(-Math.floor(s / 60), "minute") : s < 86400 ? f.format(-Math.floor(s / 3600), "hour") : f.format(-Math.floor(s / 86400), "day");
 }
 
-function Check({ checked, onChange, title, hint }: { checked: boolean; onChange: (v: boolean) => void; title: string; hint?: string }) {
+export function Check({ checked, onChange, title, hint }: { checked: boolean; onChange: (v: boolean) => void; title: string; hint?: string }) {
   return (
     <label className="flex items-start gap-2.5 text-sm">
       <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#ffe600]" checked={checked} onChange={(e) => onChange(e.target.checked)} />
@@ -45,6 +45,7 @@ function OptionsForm({ value, onChange }: { value: ClipOptions; onChange: (o: Cl
         <Seg label={t("captionLang")} value={value.caption_lang} onChange={(v) => set({ caption_lang: v })} options={[["source", t("sameAsSpoken")], ["en", t("english")], ["el", t("greek")]]} /></div>
       <div className="sm:col-span-2"><div className="label mb-1.5">{t("style")}</div>
         <Seg label={t("style")} value={value.caption_style} onChange={(v) => set({ caption_style: v })} options={STYLE_OPTIONS} /></div>
+      {value.content === "talk" && <div className="sm:col-span-2"><BrollCheck checked={!!value.broll} onChange={(v) => set({ broll: v })} /></div>}
     </div>
   );
 }

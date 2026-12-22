@@ -6,7 +6,7 @@
 
 Turn podcasts, interviews, reaction videos and game streams into TikTok, YouTube Shorts and Instagram Reels clips,
 on your own computer, with free AI models and your own API keys. Follow a channel and its new videos become clips
-by themselves. Then polish them in a built-in, CapCut-style video editor.
+by themselves. Polish them in a built-in, CapCut-style video editor, approve them, and they are posted on schedule.
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
@@ -16,7 +16,7 @@ by themselves. Then polish them in a built-in, CapCut-style video editor.
 ![Languages](https://img.shields.io/badge/captions-EN%20%7C%20EL-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
-[Quick start](#quick-start) · [Features](#features) · [Channels](#channels-clips-without-a-click) · [Studio](#studio-a-video-editor-built-in) · [How it works](#how-it-works) · [MCP](#use-it-from-an-ai-assistant-mcp)
+[Quick start](#quick-start) · [Features](#features) · [Channels](#channels-clips-without-a-click) · [Studio](#studio-a-video-editor-built-in) · [Posting](#posting-approve-schedule-measure) · [How it works](#how-it-works) · [MCP](#use-it-from-an-ai-assistant-mcp)
 
 </div>
 
@@ -63,6 +63,7 @@ Open **http://localhost:3000**, go to **Settings → API keys** and paste at lea
 | Google Gemini (free, recommended) | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Scoring and ranking moments |
 | OpenRouter (free models) | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) | Backup scoring, translation |
 | Groq (optional, free tier) | [console.groq.com/keys](https://console.groq.com/keys) | Cloud transcription with Whisper (optional) |
+| Pexels (optional, free) | [pexels.com/api](https://www.pexels.com/api/) | Stock videos for automatic B-roll |
 
 Keys are written to `.env` in the project folder (git-ignored, owner-only permissions) and take effect immediately.
 The app never sends a stored key back to the browser. You can also copy `.env.example` to `.env` and edit it.
@@ -98,6 +99,7 @@ The app never sends a stored key back to the browser. You can also copy `.env.ex
 - **Text layers** with presets (title, label, callout, neon…): font, size, colour, outline, shadow, background box,
   alignment, rotation and opacity, dragged and resized right on the video
 - **Images and stickers** (PNG, JPG, WebP, GIF) and **music or sound effects** with volume and fade in/out
+- **[Automatic B-roll](#automatic-b-roll)** from Pexels, and your own video clips as layers
 - **Your own fonts**: upload TTF / OTF and use them everywhere, in the preview and burned into the export
 - **Stream layouts by hand**: when the webcam is guessed wrong, pick a template (cam on top, cam below, picture in
   picture, gameplay only, cam only) and drag the Facecam and Gameplay boxes on the original picture. The facecam gets
@@ -115,7 +117,9 @@ The app never sends a stored key back to the browser. You can also copy `.env.ex
   hashtags and platform-ready descriptions
 - Select several clips and download them as **one ZIP**
 - **Brand presets**: your logo, caption look and colour grade, applied in one click or to every new project
-- **Post directly** to YouTube Shorts, TikTok (as a draft) and Instagram Reels with your own developer apps
+- **[Approve and schedule](#posting-approve-schedule-measure)**: clips wait for your OK, then go to YouTube Shorts, TikTok (as a draft)
+  and Instagram Reels at the times you set, with your own developer apps
+- **Results**: views, likes and comments next to each clip's AI score, and which lengths, styles and hours work for you
 - **MCP server**: drive it from Claude Code, Claude Desktop, Cursor or any MCP client ("make 5 clips from this video")
 
 ## Channels: clips without a click
@@ -178,6 +182,16 @@ Click **Edit** on any clip to open the Studio.
 Edits save automatically. Uploaded images, sounds and fonts are kept in `data/assets` and `data/fonts` and can be
 reused in every project. **Quick edit** is still there for fast caption and colour tweaks.
 
+### Automatic B-roll
+
+Turn on **Add B-roll** for a new project or a channel, or press **Find B-roll** in the Studio's Media tab. The AI picks the
+moments that talk about something you can see, and the app covers them with short, silent stock videos from
+[Pexels](https://www.pexels.com). Each one is an ordinary layer under the captions: move, trim or delete it.
+
+- Needs a free Pexels API key. Only the search words are sent to Pexels
+- The first 3 seconds always stay on the speaker, and B-roll covers at most 40% of a clip
+- For talking videos only: streams and reaction videos are skipped, and it is off in **Private** mode
+
 ## Screenshots
 
 | Quick edit | Processing |
@@ -189,7 +203,7 @@ reused in every project. **Quick edit** is still there for fast caption and colo
 | ![Brand presets](docs/screenshots/brands.png) | ![Settings: AI assistants](docs/screenshots/assistants.png) |
 
 <sub>Demo footage is a synthetic video made for this README (text-to-speech voice over animated gradients); the music bed and sticker were generated for it too.
-The channels, the live stream and the numbers next to them are made-up examples shown in the real app, and the reaction picture is a drawing.</sub>
+The channels, the live stream, the posted clips and all view counts are made-up examples shown in the real app, and the reaction picture is a drawing.</sub>
 
 ## Transcription engines
 
@@ -268,16 +282,35 @@ If the API is not on `localhost:8000`, set `CLIPMAKER_API_URL` in the server's e
 **Brand** tab, apply it to a clip, drag the logo where you want it, or save a clip's look as a new brand.
 Mark a brand as default to apply it to every new project.
 
-## Posting (optional)
+## Posting: approve, schedule, measure
 
-Each platform needs a free developer app of your own. Paste its credentials in **Settings → Posting accounts**,
-press **Connect**, then use **Post to** in the editor after exporting. The redirect URI to register is shown in
+Open **Posts**. New clips from your channels wait under **To approve**, and you can add clips from any project.
+Check the title and caption, choose where it goes and press **Approve**.
+Nothing is posted without your approval.
+
+![Posts page: a clip waiting for approval with its title, caption, platforms and time](docs/screenshots/posts.png)
+
+- Approved clips take the next free time of your weekly plan (for example every day at 12:00 and 18:00), or a time you pick
+- The clip is exported by itself before its time, and you can change or cancel it until then
+- The app must be running and the computer awake at posting time. For YouTube you can choose to upload early; YouTube then
+  publishes the clip at the right time even if your computer is off
+- If a time is missed by more than 3 hours, the clip is not posted late: the app asks you what to do
+
+**Results** shows how published clips are doing. After 5 clips that are at least 2 days old, it compares lengths, scores,
+caption styles and hours with your own typical clip, and lengths that work for you move up in the approval list.
+
+![Results page: total views over time and which lengths, scores, styles and hours work best](docs/screenshots/analytics.png)
+
+### Connect your accounts
+
+Each platform needs a free developer app of your own. Paste its credentials in **Settings → Posting accounts**
+and press **Connect**. The redirect URI to register is shown in
 the app (`http://localhost:8000/v1/social/<platform>/callback`).
 
 | Platform | What you need | Good to know |
 |---|---|---|
-| YouTube Shorts | Google Cloud project with *YouTube Data API v3* and an OAuth client (Web application) | Until Google audits your project, API uploads are forced to **private** |
-| TikTok | TikTok developer app (Desktop) with Login Kit and Content Posting API (`video.upload`) | Clips land as **drafts in your TikTok inbox**; add a sound and post in the app |
+| YouTube Shorts | Google Cloud project with *YouTube Data API v3* and an OAuth client (Web application) | Public, unlisted or private. Google's daily API quota limits how many videos you can upload |
+| TikTok | TikTok developer app (Desktop) with Login Kit and Content Posting API (`video.upload`) | Clips land as **drafts in your TikTok inbox**; add a sound and post in the app. TikTok gives no view counts for drafts |
 | Instagram Reels | Professional account, long-lived token with `instagram_content_publish`, your IG user ID | Beta: uploaded from your computer with Meta's resumable upload |
 
 Sign-in tokens are stored in `data/social.json` with owner-only permissions.
@@ -289,13 +322,15 @@ backend/
   app/main.py              REST API
   app/pipeline/            media, asr, hype, analysis, captions, react (reaction framing), render, download, live, runner
   app/channels.py          followed channels: finds new videos and starts projects
+  app/posts.py             approval queue, weekly plan, scheduled posting  ·  stats.py (views, comparisons)
+  app/broll.py             automatic B-roll from Pexels  ·  exports.py (export queue)
   app/keys.py              API keys (Settings page)  ·  brands.py  ·  social.py (posting)
   app/mcp_server.py        MCP server for AI assistants
   app/studio.py            Studio: timeline doc, uploaded images / sounds / fonts
   config/models.yaml       model IDs and fallback chains
   tests/                   pytest
 frontend/
-  components/              NewProject, Channels, JobView, LivePanel, Editor (quick edit), Player, Settings, Post
+  components/              NewProject, Channels, JobView, LivePanel, Editor (quick edit), Player, Settings, Posts, Results
   components/studio/       Studio editor: stage, timeline, panels
   lib/                     API client, colour grade, EN/EL strings
 docs/screenshots/          README images

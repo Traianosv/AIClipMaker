@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import logging
 import re
 import shutil
@@ -503,20 +504,22 @@ def render_final(source: dict, clip: dict, words: list[dict], out_dir: Path,
         z = "1+0.1*(" + "+".join(f"between(in_time,{a},{b})" for a, b in zooms) + ")"
         chain.append(f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={OUT_W}x{OUT_H}:fps={fps}")
     fonts = ":fontsdir=fonts" if studio.fonts_dir(out_dir) else ""
-    if data["chunks"] or hook:
-        chain.append("ass=captions.ass" + fonts)
     g.append("[vc]" + ",".join(chain) + "[vf]")
     last = "[vf]"
     logo_in: list[str] = []
     logo = logo_overlay(edits.get("logo"), OUT_W, OUT_H)
+    doc = edits.get("studio") or {}
+    extra_in: list[str] = []
+    next_in = 1 + (1 if logo else 0)
+    last, next_in = video_overlays(g, last, doc.get("layers") or [], tl.duration, OUT_W, OUT_H, fps, extra_in, next_in)
+    if data["chunks"] or hook:
+        g.append(f"{last}ass=captions.ass{fonts}[vt]")
+        last = "[vt]"
     if logo:
         logo_in = ["-loop", "1", "-framerate", str(fps), "-i", logo[0]]
         g.append(f"[1:v]{logo[1]}[lg]")
         g.append(f"{last}[lg]{logo[2]}[vl]")
         last = "[vl]"
-    doc = edits.get("studio") or {}
-    extra_in: list[str] = []
-    next_in = 1 + (1 if logo else 0)
     last, n_in = studio_overlays(g, last, doc.get("layers") or [], out_dir, OUT_W, OUT_H, fps, fonts, extra_in, next_in)
     if tog["progress_bar"]:
         g.append(f"color=c=0xFFE600:s={OUT_W}x{max(6, OUT_H // 192)}:r={fps}:d={tl.duration + 1:.2f}[bar]")
@@ -653,6 +656,29 @@ def _ass_text_layers(layers: list[dict]) -> str:
     return head + "\n".join(styles) + "\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" + "\n".join(events) + "\n"
 
 
+def video_overlays(g: list[str], last: str, layers: list[dict], duration: float, out_w: int, out_h: int, fps: int,
+                   inputs: list[str], next_in: int) -> tuple[str, int]:
+    """Draw the Studio's video layers (B-roll) over the picture and under the captions. Footage that is too short loops."""
+    for k, ly in enumerate(x for x in layers if x["kind"] == "video"):
+        path = studio.asset_path(ly["asset"])
+        length = min(ly["end"], duration) - ly["start"]
+        if path is None or length <= 0.02:
+            continue
+        inputs += ["-stream_loop", "-1", "-t", f"{ly['in'] + length + 1:.3f}", "-i", str(path)]
+        f = (f"[{next_in}:v]fps={fps},trim=start={ly['in']:.3f}:duration={length:.3f},setpts=PTS-STARTPTS+{ly['start']:.3f}/TB,"
+             f"scale={max(2, math.ceil(round(out_w * ly['w'], 2) / 2) * 2)}:-2,setsar=1")
+        if ly["opacity"] < 1 or ly["rotation"]:
+            f += f",format=rgba,colorchannelmixer=aa={ly['opacity']:.3f}"
+        if ly["rotation"]:
+            r = f"{ly['rotation'] * 3.141592653589793 / 180:.5f}"
+            f += f",rotate={r}:c=none:ow=rotw({r}):oh=roth({r})"
+        g.append(f + f"[bi{k}]")
+        g.append(f"{last}[bi{k}]overlay=x='{ly['x'] * out_w:.1f}-w/2':y='{ly['y'] * out_h:.1f}-h/2':"
+                 f"enable='between(t,{ly['start']:.3f},{ly['start'] + length:.3f})':eof_action=pass:format=auto[bv{k}]")
+        last, next_in = f"[bv{k}]", next_in + 1
+    return last, next_in
+
+
 def studio_overlays(g: list[str], last: str, layers: list[dict], out_dir: Path, out_w: int, out_h: int, fps: int,
                     fonts: str, inputs: list[str], next_in: int) -> tuple[str, int]:
     """Draw the Studio's text and image layers bottom to top. Runs of text layers become one ASS pass, so the
@@ -672,6 +698,8 @@ def studio_overlays(g: list[str], last: str, layers: list[dict], out_dir: Path, 
     for ly in layers:
         if ly["kind"] == "text":
             run.append(ly)
+            continue
+        if ly["kind"] == "video":         # drawn earlier, under the captions
             continue
         flush_text()
         path = studio.asset_path(ly["asset"])

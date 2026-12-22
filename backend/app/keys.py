@@ -24,6 +24,8 @@ KEYS: list[dict] = [
      "need": "recommended", "help": "Free models. Backup when Gemini is busy; translation."},
     {"name": "GROQ_API_KEY", "group": "ai", "label": "Groq", "url": "https://console.groq.com/keys",
      "need": "optional", "help": "Free tier. Cloud transcription (Whisper). Optional: local Cohere Transcribe is more accurate."},
+    {"name": "PEXELS_API_KEY", "group": "stock", "label": "Pexels", "url": "https://www.pexels.com/api/", "need": "optional",
+     "help": "Free. Finds the stock videos for automatic B-roll."},
     {"name": "ASR_ENGINE", "group": "asr", "label": "Transcription engine", "url": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
      "need": "optional", "choices": ["auto", "cohere-nano", "cohere", "whisper", "groq"],
      "help": "Auto uses Cohere Transcribe 2 Nano on this computer: more accurate than Whisper and far faster. "
@@ -110,6 +112,8 @@ def test(name: str) -> tuple[bool, str]:
             r = httpx.get("https://openrouter.ai/api/v1/key", headers={"Authorization": f"Bearer {v}"}, timeout=20)
         elif name == "GROQ_API_KEY":
             r = httpx.get("https://api.groq.com/openai/v1/models", headers={"Authorization": f"Bearer {v}"}, timeout=20)
+        elif name == "PEXELS_API_KEY":
+            r = httpx.get("https://api.pexels.com/videos/search", params={"query": "city", "per_page": 1}, headers={"Authorization": v}, timeout=20)
         elif name == "INSTAGRAM_ACCESS_TOKEN":
             host = "graph.instagram.com" if v.startswith("IG") else "graph.facebook.com"
             r = httpx.get(f"https://{host}/me", params={"fields": "id,username" if host.startswith("graph.instagram") else "id,name"},

@@ -6,6 +6,7 @@ import JobView from "./JobView";
 import Editor from "./Editor";
 import Settings from "./Settings";
 import Channels from "./Channels";
+import Posts from "./Posts";
 import Studio from "./studio/Studio";
 
 function useHash() {
@@ -30,11 +31,11 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   return (
     <div className="mx-auto flex min-h-screen max-w-7xl flex-col px-4 sm:px-6">
       <header className="flex items-center justify-between gap-4 py-5">
-        <button onClick={() => go("/")} className="flex items-center gap-2.5 text-left">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-black">
+        <button onClick={() => go("/")} aria-label="AI Clip Maker" className="flex items-center gap-2.5 text-left">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent text-black">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M4 4h10l6 6v10H4z" opacity=".25" /><path d="M9 8.5v7l6-3.5z" /></svg>
           </span>
-          <span>
+          <span className="hidden min-[430px]:block">
             <span className="block text-base font-bold leading-tight">AI Clip Maker</span>
             <span className="hidden text-xs text-mute sm:block">{t("tagline")}</span>
           </span>
@@ -46,6 +47,13 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
               <path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16" /><circle cx="5" cy="19" r="1.5" fill="currentColor" />
             </svg>
             <span className="hidden sm:inline">{t("channels")}</span>
+          </button>
+          <button onClick={() => go("/posts")} aria-pressed={kind === "posts"} aria-label={t("posts")}
+            className={`btn gap-1.5 text-sm ${kind === "posts" ? "border-accent text-accent" : ""}`}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M9 15l2 2 4-4" />
+            </svg>
+            <span className="hidden sm:inline">{t("posts")}</span>
           </button>
           <button onClick={() => go("/settings")} aria-label={t("settings")} aria-pressed={kind === "settings"}
             className={`btn gap-1.5 text-sm ${kind === "settings" ? "border-accent text-accent" : ""}`}>
@@ -62,7 +70,7 @@ function Shell({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
       </header>
       <main className="flex-1 pb-16">
         {kind === "jobs" && id ? <JobView key={id} id={id} /> : kind === "clips" && id ? <Editor key={id} id={id} />
-          : kind === "settings" ? <Settings key={hash} /> : kind === "channels" ? <Channels lang={lang} /> : <NewProject />}
+          : kind === "settings" ? <Settings key={hash} /> : kind === "channels" ? <Channels lang={lang} /> : kind === "posts" ? <Posts key={hash} lang={lang} tab={hash.split("tab=")[1]} /> : <NewProject />}
       </main>
     </div>
   );

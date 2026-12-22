@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { api, fmtBytes, fmtTime, Job, pickPath, uploadFile } from "@/lib/api";
+import { api, fmtBytes, fmtTime, Job, KeyInfo, pickPath, uploadFile } from "@/lib/api";
 import { TKey, useT } from "@/lib/i18n";
 import { go } from "./App";
 
@@ -12,6 +12,22 @@ export function Seg<T extends string | number>({ value, onChange, options, label
       {options.map(([v, text]) => (
         <button key={String(v)} type="button" aria-pressed={value === v} onClick={() => onChange(v)}>{text}</button>
       ))}
+    </div>
+  );
+}
+
+/** Switch for automatic B-roll. It needs the user's free Pexels key and never runs on private projects. */
+export function BrollCheck({ checked, onChange, blocked = false }: { checked: boolean; onChange: (v: boolean) => void; blocked?: boolean }) {
+  const t = useT();
+  const [has, setHas] = useState<boolean | null>(null);
+  useEffect(() => { api<KeyInfo[]>("/v1/keys").then((d) => setHas(!!d.find((k) => k.name === "PEXELS_API_KEY")?.set)).catch(() => {}); }, []);
+  const off = blocked || has === false;
+  return (
+    <div className="flex items-start gap-2.5 text-sm">
+      <input id="broll" type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-[#ffe600]" checked={checked && !off} disabled={off} onChange={(e) => onChange(e.target.checked)} />
+      <div><label htmlFor="broll" className={`font-medium ${off ? "text-mute" : ""}`}>{t("brAuto")}</label>
+        <p className="mt-0.5 text-xs text-mute">{blocked ? t("brPrivate") : t("brAutoHint")}
+          {has === false && !blocked && <> <button type="button" className="underline hover:text-ink" onClick={() => go("/settings")}>{t("brNeedKey")}</button></>}</p></div>
     </div>
   );
 }
@@ -34,6 +50,7 @@ export default function NewProject() {
   const [topic, setTopic] = useState("");
   const [style, setStyle] = useState("bold_pop");
   const [priv, setPriv] = useState(false);
+  const [broll, setBroll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -72,6 +89,7 @@ export default function NewProject() {
       if ([3, 5, 10].includes(s.count)) setCount(s.count);
       if (STYLE_OPTIONS.some(([v]) => v === s.style)) setStyle(s.style);
       if (typeof s.priv === "boolean") setPriv(s.priv);
+      if (typeof s.broll === "boolean") setBroll(s.broll);
     } catch {}
   }, []);
 
@@ -80,7 +98,7 @@ export default function NewProject() {
   async function submit() {
     setBusy(true);
     setError("");
-    try { localStorage.setItem("newProject", JSON.stringify({ content, language, captionLang, preset, count, style, priv })); } catch {}
+    try { localStorage.setItem("newProject", JSON.stringify({ content, language, captionLang, preset, count, style, priv, broll })); } catch {}
     try {
       const body: Record<string, unknown> = { rights_attested: rights };
       if (mode === "file" && file) {
@@ -92,7 +110,7 @@ export default function NewProject() {
       const src = await api<{ id: string }>("/v1/sources", { method: "POST", json: body });
       const job = await api<Job>(`/v1/sources/${src.id}/analyze`, {
         method: "POST",
-        json: { language, caption_lang: captionLang, length_preset: preset, max_clips: count, topic, caption_style: style, private: priv, content, live_from: liveFrom },
+        json: { language, caption_lang: captionLang, length_preset: preset, max_clips: count, topic, caption_style: style, private: priv, broll: broll && !priv && content === "talk", content, live_from: liveFrom },
       });
       go(`/jobs/${job.id}`);
     } catch (e) {
@@ -182,6 +200,7 @@ export default function NewProject() {
             <input className="field mt-1.5" placeholder={t("topicPh")} value={topic} onChange={(e) => setTopic(e.target.value)} /></label>
         </div>
 
+        {content === "talk" && <div className="mt-5"><BrollCheck checked={broll} onChange={setBroll} blocked={priv} /></div>}
         <label className="mt-4 flex items-center gap-2.5 text-sm text-mute">
           <input type="checkbox" className="h-4 w-4 accent-[#ffe600]" checked={priv} onChange={(e) => setPriv(e.target.checked)} />
           <span>{t("private")}</span>

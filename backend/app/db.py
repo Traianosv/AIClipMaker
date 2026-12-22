@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS clips (
   id TEXT PRIMARY KEY, job_id TEXT, candidate_id TEXT, source_id TEXT,
   start REAL, end REAL, caption_style TEXT, caption_lang TEXT, edits TEXT,
   layout TEXT, status TEXT, preview_start REAL, preview_end REAL,
-  preview_status TEXT, rank INTEGER, meta TEXT
+  preview_status TEXT, rank INTEGER, meta TEXT, review TEXT
 );
 CREATE TABLE IF NOT EXISTS renders (
   id TEXT PRIMARY KEY, clip_id TEXT, preset TEXT, status TEXT, progress REAL,
@@ -45,7 +45,12 @@ CREATE TABLE IF NOT EXISTS renders (
 );
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY, render_id TEXT, clip_id TEXT, platform TEXT, status TEXT, progress REAL,
-  url TEXT, error TEXT, created_at REAL
+  url TEXT, error TEXT, created_at REAL, due_at REAL, published_at REAL, title TEXT, caption TEXT, privacy TEXT,
+  remote_id TEXT, attempts INTEGER, retry_at REAL, meta TEXT, views INTEGER, likes INTEGER, comments INTEGER,
+  shares INTEGER, stats_at REAL, gone INTEGER
+);
+CREATE TABLE IF NOT EXISTS post_stats (
+  post_id TEXT, at REAL, views INTEGER, likes INTEGER, comments INTEGER, shares INTEGER
 );
 CREATE TABLE IF NOT EXISTS channels (
   id TEXT PRIMARY KEY, url TEXT, platform TEXT, handle TEXT, name TEXT, avatar TEXT, options TEXT,
@@ -59,10 +64,17 @@ CREATE TABLE IF NOT EXISTS channel_videos (
 """
 with _lock:
     _conn.executescript(SCHEMA)
-    try:
-        _conn.execute("ALTER TABLE renders ADD COLUMN saved_to TEXT")
-    except sqlite3.OperationalError:
-        pass  # column already exists
+    for _table, _cols in {      # columns added after the first release
+        "renders": ["saved_to TEXT"],
+        "clips": ["review TEXT"],
+        "posts": ["due_at REAL", "published_at REAL", "title TEXT", "caption TEXT", "privacy TEXT", "remote_id TEXT", "attempts INTEGER",
+                  "retry_at REAL", "meta TEXT", "views INTEGER", "likes INTEGER", "comments INTEGER", "shares INTEGER", "stats_at REAL", "gone INTEGER"],
+    }.items():
+        for _col in _cols:
+            try:
+                _conn.execute(f"ALTER TABLE {_table} ADD COLUMN {_col}")
+            except sqlite3.OperationalError:
+                pass  # column already exists
 
 
 def new_id(prefix: str) -> str:
@@ -101,6 +113,14 @@ def update(table: str, id_: str, **values: Any) -> None:
     v = _encode(values)
     with _lock:
         _conn.execute(f"UPDATE {table} SET {','.join(k + '=?' for k in v)} WHERE id=?", [*v.values(), id_])
+
+
+def claim(table: str, id_: str, was: str, **values: Any) -> bool:
+    """Change a row only while its status is still `was`. False when someone else was faster."""
+    v = _encode(values)
+    with _lock:
+        cur = _conn.execute(f"UPDATE {table} SET {','.join(k + '=?' for k in v)} WHERE id=? AND status=?", [*v.values(), id_, was])
+        return cur.rowcount == 1
 
 
 def get(table: str, id_: str) -> dict | None:

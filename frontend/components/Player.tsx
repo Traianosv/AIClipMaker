@@ -1,6 +1,7 @@
 "use client";
 import { PointerEvent as RPointerEvent, useEffect, useId, useRef, useState } from "react";
 import { Adjust, API, Clip, Logo, Style } from "@/lib/api";
+import { StaticLayers } from "./studio/Layers";
 import { GradeFilter, isNeutral, vignetteStyle } from "@/lib/grade";
 
 /** Source time -> output time (after jump cuts). */
@@ -223,6 +224,8 @@ export default function Player({
       )}
       {!compare && (adj?.vignette ?? 0) > 0 && <div className="pointer-events-none absolute inset-0" style={vignetteStyle((adj?.vignette ?? 0) / 100)} />}
 
+      {!compare && <StaticLayers layers={clip.studio?.layers ?? []} under T={out} playing={playing} width={width} />}
+
       {safeZones && (
         <div className="pointer-events-none absolute inset-0" aria-hidden>
           <div className="absolute inset-x-0 top-0 h-[25%] border-b border-dashed border-bad/70 bg-bad/15" />
@@ -292,6 +295,8 @@ export default function Player({
           </span>
         </div>
       )}
+
+      {!compare && <StaticLayers layers={clip.studio?.layers ?? []} under={false} T={out} playing={playing} width={width} />}
 
       {ready && !playing && !drag && (
         <button onClick={toggle} onPointerDown={(e) => e.stopPropagation()} aria-label="Play"

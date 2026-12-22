@@ -1,8 +1,8 @@
 "use client";
-import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Adjust, api, API, Brand, Clip, ExportOptions, fmtTime, Logo, Style, Word } from "@/lib/api";
 import { ADJUST_SLIDERS, AdjustKey, GradeFilter, LOOKS } from "@/lib/grade";
-import { TKey, useT } from "@/lib/i18n";
+import { LangCtx, TKey, useT } from "@/lib/i18n";
 import { go } from "./App";
 import Icon from "./Icons";
 import { ExportButton, ScoreBadge } from "./JobView";
@@ -118,6 +118,7 @@ function ColorField({ label, value, onChange }: { label: string; value: string; 
 // ---------------------------------------------------------------- editor
 
 export default function Editor({ id }: { id: string }) {
+  const lang = useContext(LangCtx);
   const t = useT();
   useFonts();          // the user's uploaded fonts, so captions preview in them
   const [clip, setClip] = useState<Clip | null>(null);
@@ -368,7 +369,7 @@ export default function Editor({ id }: { id: string }) {
             {opts.height * 16 / 9 > clip.source.height && <p className="text-xs text-mute">{t("upscaleNote")}</p>}
             <ExportButton clip={clip} big options={opts} onChange={reload} />
           </section>
-          <PostPanel key={clip.renders.find((r) => r.status === "done")?.id ?? "none"} clip={clip} />
+          <PostPanel key={clip.renders.find((r) => r.status === "done")?.id ?? "none"} clip={clip} lang={lang} />
         </div>
 
         <div className="card min-w-0 p-4 sm:p-5">

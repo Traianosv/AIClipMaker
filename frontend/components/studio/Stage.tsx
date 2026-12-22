@@ -1,42 +1,14 @@
 "use client";
 import { CSSProperties, PointerEvent as RPointerEvent, useEffect, useId, useRef, useState } from "react";
-import { API, Asset, Clip, ImageLayer, Layer, TextLayer } from "@/lib/api";
+import { API, Asset, Clip, ImageLayer, Layer } from "@/lib/api";
 import { GradeFilter, isNeutral, vignetteStyle } from "@/lib/grade";
 import { StaticOverlays } from "../Player";
 import { camShown, drawFrame, frameGeometry } from "./frame";
+import { boxStyle, LayerVideo, TextBody, textStyle } from "./Layers";
 import { at, clamp, Doc, Span, spans, totalLen } from "./model";
 
 export type Sel = { kind: "piece" | "layer" | "sound" | "caption"; id: string } | null;
 type Drag = { id: string; mode: "move" | "scale" | "rotate"; px: number; py: number; l0: Layer; cx: number; cy: number; d0: number; a0: number };
-
-const hexA = (hex: string, a: number) => {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-};
-
-/** CSS for a text layer: the same placement rules as the ASS writer (render._ass_text_layers). */
-export function textStyle(ly: TextLayer, k: number): CSSProperties {
-  const tx = ly.align === "left" ? "0" : ly.align === "right" ? "-100%" : "-50%";
-  return {
-    left: `${ly.x * 100}%`, top: `${ly.y * 100}%`, transform: `translate(${tx},-50%) rotate(${ly.rotation}deg)`,
-    transformOrigin: ly.align === "left" ? "0% 50%" : ly.align === "right" ? "100% 50%" : "50% 50%",
-    fontFamily: `"${ly.font}", Arial, sans-serif`, fontSize: ly.size * k, fontWeight: ly.bold ? 700 : 400,
-    fontStyle: ly.italic ? "italic" : "normal", color: ly.color, opacity: ly.opacity, textAlign: ly.align,
-    whiteSpace: "pre", lineHeight: 1.18,
-  };
-}
-
-export function TextBody({ ly, k }: { ly: TextLayer; k: number }) {
-  const pad = ly.size * 0.18 * k;
-  const sh = ly.size * 0.06 * k;
-  return (
-    <span style={{
-      ...(ly.bg ? { background: hexA(ly.bg, ly.bg_opacity), padding: `${pad * 0.5}px ${pad}px`, boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone" }
-        : { WebkitTextStroke: ly.outline ? `${ly.outline * k * 2}px ${ly.outline_color}` : undefined, paintOrder: "stroke fill" }),
-      textShadow: ly.shadow && !ly.bg ? `${sh}px ${sh}px 0 rgba(0,0,0,0.62)` : undefined,
-    }}>{ly.text}</span>
-  );
-}
 
 /**
  * The 9:16 preview. Plays the main track's pieces in order (seeking between them and setting each piece's speed),
@@ -184,7 +156,7 @@ export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, on
     const r = box.current!.getBoundingClientRect();
     if (d.mode === "scale") {
       const f = Math.hypot(e.clientX - d.cx, e.clientY - d.cy) / d.d0;
-      return d.l0.kind === "text" ? { size: Math.round(clamp(d.l0.size * f, 12, 400)) } : { w: Math.round(clamp(d.l0.w * f, 0.02, 3) * 1000) / 1000 };
+      return d.l0.kind === "text" ? { size: Math.round(clamp(d.l0.size * f, 12, 400)) } : { w: Math.round(clamp(d.l0.w * f, 0.02, d.l0.kind === "video" ? 6 : 3) * 1000) / 1000 };
     }
     if (d.mode === "rotate") {
       let a = d.l0.rotation + ((Math.atan2(e.clientY - d.cy, e.clientX - d.cx) - d.a0) * 180) / Math.PI;
@@ -247,6 +219,14 @@ export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, on
         ) : <div className="flex h-full items-center justify-center text-sm text-mute"><span className="animate-pulse">…</span></div>}
         {(clip.adjust?.vignette ?? 0) > 0 && <div className="pointer-events-none absolute inset-0" style={vignetteStyle((clip.adjust.vignette ?? 0) / 100)} />}
 
+        {visible.map((ly) => ly.kind === "video" && (
+          <div key={ly.id} className="absolute" style={boxStyle(ly)}>
+            <LayerVideo ly={ly} T={T} playing={playing} />
+            <span className="absolute inset-0" style={frame(ly)} onPointerDown={start(ly, "move")} onPointerMove={move} onPointerUp={end} />
+            {handles(ly)}
+          </div>
+        ))}
+
         <StaticOverlays clip={clip} st={clip.style} t={src} out={T} width={size.w} showFirst={sel?.kind === "caption" && !playing} />
 
         {visible.map((ly) => ly.kind === "text" ? (
@@ -257,7 +237,7 @@ export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, on
               {handles(ly)}
             </span>
           </div>
-        ) : (
+        ) : ly.kind === "image" && (
           <ImageBox key={ly.id} ly={ly} asset={assets.find((a) => a.id === ly.asset)}>
             <span className="absolute inset-0" style={frame(ly)} onPointerDown={start(ly, "move")} onPointerMove={move} onPointerUp={end} />
             {handles(ly)}
@@ -308,8 +288,7 @@ function PipHandle({ fr, T, boxEl, onPip, sw, sh }: {
 
 function ImageBox({ ly, asset, children }: { ly: ImageLayer; asset?: Asset; children: React.ReactNode }) {
   return (
-    <div className="absolute" style={{ left: `${ly.x * 100}%`, top: `${ly.y * 100}%`, width: `${ly.w * 100}%`,
-      transform: `translate(-50%,-50%) rotate(${ly.rotation}deg)` }}>
+    <div className="absolute" style={boxStyle(ly)}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={`${API}/v1/assets/${ly.asset}/file`} alt={asset?.name ?? ""} draggable={false} className="block w-full" style={{ opacity: ly.opacity }} />
       {children}

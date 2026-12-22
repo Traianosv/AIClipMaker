@@ -3,7 +3,8 @@
 The document is plain JSON stored on the clip:
   pieces  main video track, source seconds in output order: [{id, a, b, speed}]  (None = automatic cut)
   volume  main track loudness, 0-2
-  layers  overlays drawn bottom to top: text or image, each with start/end in output seconds and a position
+  layers  overlays drawn bottom to top: text, image or video, each with start/end in output seconds and a position.
+          Video layers (B-roll) are silent and lie under the captions; "in" is where their footage starts
   audio   extra sound (music, effects): [{id, asset, start, in, dur, volume, fade_in, fade_out}]
   frame   hand-made layout (None = automatic reframing): a template plus a facecam box and a gameplay box drawn on the
           source picture, see clean_frame()
@@ -20,7 +21,7 @@ import uuid
 from pathlib import Path
 
 from .settings import DATA, FFMPEG, FONTS
-from .pipeline.media import MediaError, probe, run
+from .pipeline.media import MediaError, grab_frame, probe, run
 
 ASSETS = DATA / "assets"
 USER_FONTS = DATA / "fonts"
@@ -28,6 +29,7 @@ ASSET_MAX_BYTES = 200 * 1024**2
 FONT_MAX_BYTES = 20 * 1024**2
 IMAGE_EXT = {"png": "image", "jpg": "image", "jpeg": "image", "webp": "image", "gif": "image"}
 AUDIO_EXT = {"mp3": "audio", "wav": "audio", "m4a": "audio", "aac": "audio", "ogg": "audio", "flac": "audio"}
+VIDEO_EXT = {"mp4": "video", "mov": "video", "m4v": "video", "webm": "video"}
 MAX_LAYERS, MAX_AUDIO, MAX_PIECES = 60, 12, 200
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
@@ -109,12 +111,14 @@ def clean_doc(doc: dict | None, lo: float, hi: float, fonts: list[str]) -> dict 
                            "bg": _color(ly.get("bg"), "") or None, "bg_opacity": _num(ly.get("bg_opacity", 0.85), 0, 1, 0.85),
                            "x": _num(ly.get("x", 0.5), -0.5, 1.5, 0.5), "y": _num(ly.get("y", 0.4), -0.5, 1.5, 0.4),
                            "rotation": _num(ly.get("rotation", 0), -180, 180, 0), "opacity": _num(ly.get("opacity", 1), 0, 1, 1)})
-        elif ly.get("kind") == "image":
+        elif ly.get("kind") in ("image", "video"):
             a = assets.get(str(ly.get("asset")))
-            if not a or a["kind"] != "image":
+            if not a or a["kind"] != ly["kind"]:
                 continue
-            layers.append({**base, "kind": "image", "asset": a["id"], "x": _num(ly.get("x", 0.5), -0.5, 1.5, 0.5),
-                           "y": _num(ly.get("y", 0.5), -0.5, 1.5, 0.5), "w": _num(ly.get("w", 0.5), 0.02, 3, 0.5),
+            if a["kind"] == "video":
+                base |= {"in": _num(ly.get("in", 0), 0, max(0, (a.get("duration_s") or 0) - 0.1), 0), "auto": bool(ly.get("auto", False))}
+            layers.append({**base, "kind": a["kind"], "asset": a["id"], "x": _num(ly.get("x", 0.5), -0.5, 1.5, 0.5),
+                           "y": _num(ly.get("y", 0.5), -0.5, 1.5, 0.5), "w": _num(ly.get("w", 0.5), 0.02, 6 if a["kind"] == "video" else 3, 0.5),
                            "rotation": _num(ly.get("rotation", 0), -180, 180, 0), "opacity": _num(ly.get("opacity", 1), 0, 1, 1)})
     out["layers"] = layers
 
@@ -210,24 +214,46 @@ def list_assets() -> list[dict]:
 
 
 def save_asset(name: str, data: bytes) -> dict:
-    ext = (name.rsplit(".", 1)[-1] if "." in name else "").lower()
-    kind = IMAGE_EXT.get(ext) or AUDIO_EXT.get(ext)
-    if not kind:
-        raise ValueError("Use an image (PNG, JPG, WebP, GIF) or a sound file (MP3, WAV, M4A, AAC, OGG, FLAC).")
+    _kind(name)
     if not data:
         raise ValueError("The file is empty.")
     if len(data) > ASSET_MAX_BYTES:
         raise ValueError("Files can be up to 200 MB.")
     ASSETS.mkdir(parents=True, exist_ok=True)
+    part = ASSETS / f"up_{uuid.uuid4().hex[:10]}.part"
+    part.write_bytes(data)
+    try:
+        return add_file(part, name)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _kind(name: str) -> tuple[str, str]:
+    ext = (name.rsplit(".", 1)[-1] if "." in name else "").lower()
+    kind = IMAGE_EXT.get(ext) or AUDIO_EXT.get(ext) or VIDEO_EXT.get(ext)
+    if not kind:
+        raise ValueError("Use an image (PNG, JPG, WebP, GIF), a video (MP4, MOV, WebM) or a sound file (MP3, WAV, M4A, AAC, OGG, FLAC).")
+    return kind, ext
+
+
+def add_file(part: Path, name: str, **extra) -> dict:
+    """Move a finished file in with the Studio's media and describe it."""
+    kind, ext = _kind(name)
     aid = "ast_" + uuid.uuid4().hex[:10]
     path = ASSETS / f"{aid}.{ext}"
-    path.write_bytes(data)
+    part.replace(path)
     meta = {"id": aid, "kind": kind, "name": re.sub(r"[\x00-\x1f/\\]", "", name)[:120] or f"{kind}.{ext}", "file": path.name,
-            "size_bytes": len(data)}
+            "size_bytes": path.stat().st_size, **extra}
     try:
         if kind == "image":
             info = _probe_any(path)
             meta.update(width=info["width"], height=info["height"])
+        elif kind == "video":
+            info = probe(path)
+            if not info["duration_s"]:
+                raise MediaError("no length")
+            meta.update(width=info["width"], height=info["height"], duration_s=round(info["duration_s"], 3))
+            grab_frame(path, min(0.5, info["duration_s"] / 2), thumb_path(aid), width=240)
         else:
             info = _probe_any(path)
             if not info.get("duration_s"):
@@ -235,9 +261,15 @@ def save_asset(name: str, data: bytes) -> dict:
             meta.update(duration_s=round(info["duration_s"], 3))
     except (MediaError, KeyError, ValueError):
         path.unlink(missing_ok=True)
-        raise ValueError("This file could not be read. Try another image or sound file.")
+        thumb_path(aid).unlink(missing_ok=True)
+        raise ValueError("This file could not be read. Try another one.")
     _meta_path(aid).write_text(json.dumps(meta))
     return meta
+
+
+def thumb_path(aid: str) -> Path:
+    """A still of a video file, for lists and the timeline."""
+    return ASSETS / f"{aid}.thumb.jpg"
 
 
 def _probe_any(path: Path) -> dict:
@@ -257,6 +289,7 @@ def delete_asset(aid: str) -> bool:
     p.unlink(missing_ok=True)
     _meta_path(aid).unlink(missing_ok=True)
     (ASSETS / f"{aid}.peaks.json").unlink(missing_ok=True)
+    thumb_path(aid).unlink(missing_ok=True)
     return True
 
 

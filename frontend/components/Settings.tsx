@@ -280,6 +280,7 @@ export default function Settings() {
     const q = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
     if (q.get("connected")) { setTab("accounts"); setNotice({ ok: true, text: `✓ ${t("connected")}: ${q.get("connected")}` }); }
     if (q.get("error")) { setTab("accounts"); setNotice({ ok: false, text: q.get("error")! }); }
+    if (q.get("tab") === "accounts") setTab("accounts");
     if (q.get("tab") === "brands") setTab("brands");
     if (q.get("tab") === "assistants") setTab("assistants");
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -302,6 +303,8 @@ export default function Settings() {
             <Keys keys={keys} setKeys={setKeys} groups={["ai"]} />
             <h2 className="label">{t("keysAsr")}</h2>
             <Keys keys={keys} setKeys={setKeys} groups={["asr"]} />
+            <h2 className="label">{t("keysStock")}</h2>
+            <Keys keys={keys} setKeys={setKeys} groups={["stock"]} />
           </div>
         )}
         {tab === "brands" && <Brands />}

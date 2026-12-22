@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, Asset, Clip, ExportOptions, Peaks, TextLayer } from "@/lib/api";
+import { api, Asset, Clip, ExportOptions, Peaks, TextLayer, VideoLayer } from "@/lib/api";
 import { useFonts } from "@/lib/fonts";
 import { useT } from "@/lib/i18n";
 import { go } from "../App";
@@ -10,7 +10,7 @@ import { LayoutPanel, SourceView } from "./LayoutEditor";
 import { Inspector, LibTab, Library } from "./Panels";
 import Stage, { Sel } from "./Stage";
 import Timeline, { LABEL } from "./Timeline";
-import { clamp, Doc, FPS, fmt, freeTrack, fromClip, newImage, newText, splitPieces, toServer, totalLen, uid } from "./model";
+import { clamp, Doc, FPS, fmt, freeTrack, fromClip, newImage, newText, newVideo, splitPieces, toServer, totalLen, uid } from "./model";
 
 const HISTORY = 100;
 
@@ -47,7 +47,7 @@ export default function Studio({ id }: { id: string }) {
   });
 
   // ---------------------------------------------------------------- loading
-  const loadAssets = useCallback(() => { api<{ assets: Asset[] }>("/v1/assets").then((d) => setAssets(d.assets)).catch(() => {}); }, []);
+  const loadAssets = useCallback(() => api<{ assets: Asset[] }>("/v1/assets").then((d) => setAssets(d.assets)).catch(() => {}), []);
   useEffect(() => {
     api<Clip>(`/v1/clips/${id}`).then((c) => {
       setClip(c);
@@ -150,10 +150,22 @@ export default function Studio({ id }: { id: string }) {
   const addImage = (a: Asset) => change((d) => {
     const start = clampT(T) >= total - 0.5 ? 0 : clampT(T);
     const end = Math.min(start + 3, Math.max(total, start + 0.5));
-    const ly = newImage(start, end, freeTrack(d.layers, start, end), a.id, (a.width ?? 1) / (a.height ?? 1));
+    const ly = (a.kind === "video" ? newVideo : newImage)(start, end, freeTrack(d.layers, start, end), a.id, (a.width ?? 1) / (a.height ?? 1));
     setSel({ kind: "layer", id: ly.id });
     return { ...d, layers: [...d.layers, ly] };
   }, true);
+  /** Let the AI pick stock footage. It replaces the footage it chose before; everything else stays. One Undo takes it back. */
+  const addBroll = async (): Promise<number> => {
+    await flush();                     // the moments follow the cuts and words as they are now
+    const { layers } = await api<{ layers: VideoLayer[] }>(`/v1/clips/${id}/broll`, { method: "POST" });
+    if (!layers.length) return 0;
+    await loadAssets();
+    change((d) => {
+      const keep = d.layers.filter((l) => !(l.kind === "video" && l.auto));
+      return { ...d, layers: [...keep, ...layers.map((l) => ({ ...l, track: freeTrack(keep, l.start, l.end) }))] };
+    }, true);
+    return layers.length;
+  };
   const addSound = (a: Asset) => change((d) => {
     const start = clampT(T) >= total - 0.5 ? 0 : clampT(T);
     const dur = Math.max(0.1, Math.min(a.duration_s ?? 1, Math.max(1, total - start)));
@@ -168,7 +180,7 @@ export default function Studio({ id }: { id: string }) {
     if (sel?.kind === "layer") {
       const l = doc.layers.find((x) => x.id === sel.id);
       if (l && T > l.start + 0.05 && T < l.end - 0.05) {
-        const b = { ...l, id: uid(), start: T };
+        const b = { ...l, id: uid(), start: T, ...(l.kind === "video" ? { in: l.in + T - l.start } : {}) };
         change((d) => ({ ...d, layers: d.layers.flatMap((x) => (x.id === l.id ? [{ ...x, end: T }, b] : [x])) }), true);
         setSel({ kind: "layer", id: b.id });
       }
@@ -291,7 +303,7 @@ export default function Studio({ id }: { id: string }) {
       {/* library · preview · inspector */}
       <div className="flex min-h-0 flex-1">
         <aside className="hidden w-64 shrink-0 border-r border-line bg-panel lg:block" aria-label={t("stLibrary")}>
-          <Library tab={lib} setTab={setLib} assets={assets} reloadAssets={loadAssets} onText={addText} onImage={addImage} onSound={addSound}
+          <Library tab={lib} setTab={setLib} assets={assets} reloadAssets={loadAssets} onText={addText} onImage={addImage} onBroll={addBroll} onSound={addSound}
             layout={<LayoutPanel clip={clip} frame={doc.frame} onChange={(f, commit, key) => change((d) => ({ ...d, frame: f }), commit, key)} />} />
         </aside>
         <main className={`flex min-w-0 flex-1 items-center justify-center gap-4 p-3 ${lib === "layout" && doc.frame ? "flex-row" : "flex-col"}`}>

@@ -393,12 +393,12 @@ def poke() -> None:
 
 
 def keep_awake(on: bool | None = None) -> bool:
-    """While channels are followed, stop the Mac from falling asleep by itself (only if the user turned this on)."""
+    """While channels are followed or posts are scheduled, stop the Mac from falling asleep by itself (only if the user turned this on)."""
     global _awake
     if on is not None:
         runner.save_settings({"keep_awake": on})
     want = sys.platform == "darwin" and bool(runner.get_settings().get("keep_awake")) \
-        and bool(db.query("SELECT id FROM channels WHERE enabled=1 LIMIT 1"))
+        and bool(db.query("SELECT id FROM channels WHERE enabled=1 LIMIT 1") or db.query("SELECT id FROM posts WHERE status='scheduled' LIMIT 1"))
     with _guard:
         alive = _awake is not None and _awake.poll() is None
         if want and not alive:

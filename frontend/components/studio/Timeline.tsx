@@ -192,7 +192,10 @@ export default function Timeline({ clip, doc, T, setT, pps, setPps, sel, onSelec
         const s2 = snapTo(s, d.id, b), e2 = snapTo(s + len, d.id, b);
         s = Math.abs(s2 - s) <= Math.abs(e2 - (s + len)) ? s2 : e2 - len;
         next = { start: Math.max(0, s), end: Math.max(0, s) + len, track: clamp(l0.track - rows, 0, 19) };
-      } else if (d.mode === "trim-l") next = { start: clamp(snapTo(l0.start + dt, d.id, b), 0, l0.end - 0.1) };
+      } else if (d.mode === "trim-l") {
+        const s = clamp(snapTo(l0.start + dt, d.id, b), 0, l0.end - 0.1);
+        next = { start: s, ...(l0.kind === "video" ? { in: Math.max(0, l0.in + s - l0.start) } : {}) };      // the picture under the edge stays the same
+      }
       else next = { end: Math.max(l0.start + 0.1, snapTo(l0.end + dt, d.id, b)) };
       change(() => ({ ...b, layers: b.layers.map((l) => (l.id === d.id ? ({ ...l, ...next } as Layer) : l)) }), commit);
     } else if (d.kind === "sound") {
@@ -290,17 +293,17 @@ export default function Timeline({ clip, doc, T, setT, pps, setPps, sel, onSelec
             {label(track === overlayRows - 1 && !doc.layers.some((l) => l.track === track) ? "" : `${t("stOverlay")} ${track + 1}`)}
             <div className="relative flex-1" onPointerDown={(e) => { onSelect(null); seekAt(e.clientX); }}>
               {doc.layers.filter((l) => l.track === track).map((l) => {
-                const asset = l.kind === "image" ? assets.find((a) => a.id === l.asset) : undefined;
+                const asset = l.kind !== "text" ? assets.find((a) => a.id === l.asset) : undefined;
                 return (
                   <div key={l.id} onPointerDown={begin("layer", l.id, "move")} onPointerMove={onMove} onPointerUp={onUp}
-                    className={`absolute inset-y-1 flex items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs font-semibold text-white ${l.kind === "text" ? "bg-[#7c4dff]" : "bg-[#0e9fb8]"} ${isSel("layer", l.id) ? "ring-2 ring-accent" : ""}`}
+                    className={`absolute inset-y-1 flex items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs font-semibold text-white ${l.kind === "text" ? "bg-[#7c4dff]" : l.kind === "video" ? "bg-[#2f7d4f]" : "bg-[#0e9fb8]"} ${isSel("layer", l.id) ? "ring-2 ring-accent" : ""}`}
                     style={{ left: l.start * pps, width: Math.max(6, (l.end - l.start) * pps), touchAction: "none", cursor: drag ? "grabbing" : "grab" }}
                     title={l.kind === "text" ? l.text : asset?.name}>
-                    {l.kind === "image" && (
+                    {l.kind !== "text" && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={`${API}/v1/assets/${l.asset}/file`} alt="" className="h-5 w-5 shrink-0 rounded object-cover" draggable={false} />
+                      <img src={`${API}/v1/assets/${l.asset}/${l.kind === "video" ? "thumb.jpg" : "file"}`} alt="" className="h-5 w-5 shrink-0 rounded object-cover" draggable={false} />
                     )}
-                    <span className="truncate">{l.kind === "text" ? `T  ${l.text.split("\n")[0]}` : asset?.name ?? "image"}</span>
+                    <span className="truncate">{l.kind === "text" ? `T  ${l.text.split("\n")[0]}` : asset?.name.replace(/\.\w+$/, "") ?? l.kind}</span>
                     {edge("layer", l.id, "l")}{edge("layer", l.id, "r")}
                   </div>
                 );

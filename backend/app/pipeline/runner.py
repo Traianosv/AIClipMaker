@@ -402,6 +402,7 @@ class JobRun:
         clips = db.query("SELECT * FROM clips WHERE job_id=? ORDER BY rank", [self.id])
         self.begin("previews", expect=12 * len(clips) / PREVIEW_WORKERS)
         self._previews(clips)
+        no_broll = self._broll([c["id"] for c in clips])
         self.end("previews")
         want = int(o.get("max_clips") or 5)
         msg = None
@@ -409,7 +410,28 @@ class JobRun:
             rejected = sum(1 for r in ranked if r["status"] == "rejected")
             msg = (f"Only {len(clips)} of {want} requested clips passed the quality rules "
                    f"({rejected} failed the hook/clarity veto, the rest were near-duplicates).")
+        if no_broll:
+            msg = f"{msg or ''} The clips are ready, but without B-roll: {no_broll}".strip()
         self._save(status="done", stage="done", progress=1.0, finished_at=db.now(), message=msg)
+
+    def _broll(self, ids: list[str]) -> str | None:
+        """Stock footage for new clips, when the switch is on. A problem here never costs the clips: it is returned as text."""
+        if not self.opts.get("broll") or self.opts.get("content") == "gaming":
+            return None
+        from .. import broll
+        self.note("live" if self.opts.get("live") else "previews", "Looking for B-roll")
+        try:
+            broll.add_to([c for i in ids if (c := db.get("clips", i))])
+        except broll.BrollError as e:
+            log.warning("no b-roll: %s", e)
+            return str(e)
+        except llm.LLMError as e:
+            log.warning("no b-roll: %s", e)
+            return "the AI models were busy. You can add it in the Studio."
+        except Exception:
+            log.exception("b-roll failed")
+            return "something went wrong. You can add it in the Studio."
+        return None
 
     def _previews(self, clips: list[dict]) -> None:
         """Render previews PREVIEW_WORKERS at a time. One bad cut never stops the rest."""
@@ -817,6 +839,7 @@ class LiveRun(JobRun):
         if fresh:
             self._set(state="cutting", note=None)
             self._previews(fresh)
+            self._broll([c["id"] for c in fresh])
 
 
 def pick_live(cands: list[dict], off: float, since: float, dur: float, final: bool, taken: list[dict], keep: int) -> list[dict]:

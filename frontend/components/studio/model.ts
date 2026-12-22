@@ -1,4 +1,4 @@
-import { Clip, Frame, ImageLayer, Layer, Piece, Sound, StudioDoc, TextLayer } from "@/lib/api";
+import { Clip, Frame, ImageLayer, Layer, Piece, Sound, StudioDoc, TextLayer, VideoLayer } from "@/lib/api";
 
 export const uid = () => Math.random().toString(36).slice(2, 12);
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -86,6 +86,12 @@ export function newText(start: number, end: number, track: number, p: Partial<Te
 export function newImage(start: number, end: number, track: number, asset: string, aspect: number): ImageLayer {
   const w = aspect > 1.6 ? 0.8 : 0.5;
   return { id: uid(), kind: "image", start, end, track, asset, x: 0.5, y: 0.5, w, rotation: 0, opacity: 1 };
+}
+
+/** Footage that fills the whole 9:16 frame. */
+export const coverWidth = (aspect: number) => Math.max(1, Math.ceil(aspect * (16 / 9) * 1000) / 1000);
+export function newVideo(start: number, end: number, track: number, asset: string, aspect: number): VideoLayer {
+  return { id: uid(), kind: "video", start, end, track, asset, in: 0, auto: false, x: 0.5, y: 0.5, w: coverWidth(aspect), rotation: 0, opacity: 1 };
 }
 
 /** Lowest track with room for [start, end) among the given items (overlays or sounds). */

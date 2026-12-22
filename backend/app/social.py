@@ -1,6 +1,6 @@
 """Post finished clips to YouTube Shorts, TikTok and Instagram Reels with the user's own developer credentials.
 
-- YouTube: OAuth 2.0 (PKCE) + resumable videos.insert. Unverified Google projects can only upload private videos.
+- YouTube: OAuth 2.0 (PKCE) + resumable videos.insert. With a publish time, YouTube makes the video public by itself.
 - TikTok: Login Kit for Desktop (PKCE, hex S256) + Content Posting API "upload to inbox": the clip arrives as a draft in
   the TikTok app, where the user adds sounds and posts it. Unaudited apps are limited to private posting.
 - Instagram: a pasted long-lived token + resumable Reels upload from this computer (no public URL needed).
@@ -18,6 +18,7 @@ import secrets
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -37,6 +38,7 @@ IG_VERSION = "v21.0"
 _lock = threading.Lock()
 _pending: dict[str, dict] = {}            # OAuth state -> {platform, verifier, at}
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="post")
+on_offline = lambda pid: False            # set by posts.py: True when a post without a connection will be tried again
 
 
 class SocialError(RuntimeError):
@@ -208,29 +210,46 @@ def start_post(render: dict, platform: str, title: str, caption: str, privacy: s
         _access(platform)          # fail now, not in the background, when the account is not connected
     pid = db.new_id("post")
     row = {"id": pid, "render_id": render["id"], "clip_id": render["clip_id"], "platform": platform, "status": "uploading",
-           "progress": 0.0, "url": None, "error": None, "created_at": db.now()}
-    db.insert("posts", row)
-    _pool.submit(_run, pid, Path(render["path"]), platform, title.strip(), caption.strip(), privacy)
+           "progress": 0.0, "url": None, "error": None, "created_at": db.now(), "title": title.strip(), "caption": caption.strip(), "privacy": privacy}
+    clip = db.get("clips", render["clip_id"]) or {}
+    meta = clip.get("meta") or {}
+    db.insert("posts", {**row, "meta": {"score": meta.get("total"), "scores": meta.get("scores"), "duration_s": render.get("duration_s"),
+                                        "style": clip.get("caption_style"), "project": (db.get("sources", clip.get("source_id") or "") or {}).get("name")}})
+    submit(pid, render["path"])
     return row
 
 
-def _run(pid: str, path: Path, platform: str, title: str, caption: str, privacy: str) -> None:
+def submit(pid: str, path: str, publish_at: float | None = None) -> None:
+    """Upload in the background. The row in posts holds the title, caption and visibility."""
+    _pool.submit(_run, pid, Path(path), publish_at)
+
+
+def _run(pid: str, path: Path, publish_at: float | None = None) -> None:
+    p = db.get("posts", pid)
+    platform, title, caption, privacy = p["platform"], p["title"] or "", p["caption"] or "", p["privacy"] or "private"
+
     def prog(p: float) -> None:
         db.update("posts", pid, progress=round(min(0.99, p), 3))
     try:
+        remote = None
         if platform == "youtube":
-            url, note = _youtube(path, title, caption, privacy, prog)
+            url, note, remote = _youtube(path, title, caption, privacy, prog, publish_at)
         elif platform == "tiktok":
             url, note = _tiktok(path, prog)
         else:
-            url, note = _instagram(path, caption, prog)
-        db.update("posts", pid, status="done", progress=1.0, url=url, error=note)
-    except (SocialError, httpx.HTTPError, OSError, KeyError, ValueError) as e:
+            url, note, remote = _instagram(path, caption, prog)
+        db.update("posts", pid, status="handed" if publish_at else "done", progress=1.0, url=url, error=note, remote_id=remote,
+                  published_at=publish_at or db.now())
+    except Exception as e:      # noqa: BLE001 - whatever went wrong, the row must not stay "uploading"
+        if isinstance(e, httpx.ConnectError) and on_offline(pid):
+            return
         log.warning("post %s to %s failed: %s", pid, platform, e)
-        db.update("posts", pid, status="failed", error=str(e)[:500])
+        sent = isinstance(e, httpx.HTTPError) and (db.get("posts", pid) or {}).get("progress")
+        db.update("posts", pid, status="failed", error=str(e)[:400] + (
+            " The connection broke during the upload: check on the platform whether the video is there before you try again." if sent else ""))
 
 
-def _youtube(path: Path, title: str, caption: str, privacy: str, prog) -> tuple[str, str | None]:
+def _youtube(path: Path, title: str, caption: str, privacy: str, prog, publish_at: float | None = None) -> tuple[str, str | None, str]:
     token = _access("youtube")
     size = path.stat().st_size
     if "#shorts" not in (title + caption).lower():
@@ -238,6 +257,8 @@ def _youtube(path: Path, title: str, caption: str, privacy: str, prog) -> tuple[
     meta = {"snippet": {"title": (title or "Clip")[:100], "description": caption[:4900], "categoryId": "22"},
             "status": {"privacyStatus": privacy if privacy in ("private", "unlisted", "public") else "private",
                        "selfDeclaredMadeForKids": False}}
+    if publish_at:
+        meta["status"].update(privacyStatus="private", publishAt=datetime.fromtimestamp(publish_at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     r = httpx.post("https://www.googleapis.com/upload/youtube/v3/videos",
                    params={"uploadType": "resumable", "part": "snippet,status"},
                    headers={"Authorization": f"Bearer {token}", "X-Upload-Content-Type": "video/mp4",
@@ -249,8 +270,8 @@ def _youtube(path: Path, title: str, caption: str, privacy: str, prog) -> tuple[
     status_ = (body.get("status") or {}).get("privacyStatus")
     note = None
     if status_ and status_ != meta["status"]["privacyStatus"]:
-        note = f"YouTube kept it {status_}: unverified Google projects can only upload private videos."
-    return f"https://youtube.com/shorts/{vid}", note
+        note = f"YouTube kept it {status_}. Change the visibility in YouTube Studio."
+    return f"https://youtube.com/shorts/{vid}", note, vid
 
 
 def _put_file(url: str, path: Path, headers: dict, prog, chunk: int = 8 * 1024**2) -> dict:
@@ -313,7 +334,7 @@ def _tiktok(path: Path, prog) -> tuple[str | None, str | None]:
     return None, "Uploaded. TikTok is still processing it: check your TikTok inbox in a few minutes."
 
 
-def _instagram(path: Path, caption: str, prog) -> tuple[str | None, str | None]:
+def _instagram(path: Path, caption: str, prog) -> tuple[str | None, str | None, str]:
     token = keys.get("INSTAGRAM_ACCESS_TOKEN")
     uid = keys.get("INSTAGRAM_USER_ID")
     host = "graph.instagram.com" if token.startswith("IG") else "graph.facebook.com"
@@ -342,6 +363,6 @@ def _instagram(path: Path, caption: str, prog) -> tuple[str | None, str | None]:
     pub = _check(httpx.post(f"https://{host}/{IG_VERSION}/{uid}/media_publish", headers=auth, data={"creation_id": cid}, timeout=60), "Instagram")
     try:
         link = _check(httpx.get(f"https://{host}/{IG_VERSION}/{pub['id']}", params={"fields": "permalink"}, headers=auth, timeout=30), "Instagram")
-        return link.get("permalink"), None
-    except SocialError:
-        return None, None
+        return link.get("permalink"), None, pub["id"]
+    except (SocialError, httpx.HTTPError):          # it is online: only its link is unknown
+        return None, None, pub["id"]

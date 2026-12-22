@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import io
 import json
 import logging
@@ -18,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import brands, channels, db, keys, llm, mcp_server, social, studio
+from . import brands, broll, channels, db, exports, keys, llm, mcp_server, posts, social, stats, studio
 from .pipeline import analysis, captions, live, render, runner
 from .pipeline.media import MediaError
 from .settings import CLIPS, FFMPEG, JOBS, SOURCES, UPLOADS, env
@@ -35,6 +34,7 @@ MAX_BYTES = 10 * 1024**3
 async def lifespan(_: FastAPI):
     runner.start()
     channels.start()
+    posts.start()
     yield
 
 
@@ -191,6 +191,7 @@ class AnalyzeIn(BaseModel):
     private: bool = False
     mode: str = "ai"                  # ai = full scoring pipeline | moments = cut the Gemini moments as-is
     content: str = "talk"             # talk = speech-driven | gaming = hype peaks, stream layout, long streams
+    broll: bool = False               # stock footage over what the speaker talks about (needs a Pexels key)
     live_from: str = "start"          # live streams: start = also what was streamed so far | now
 
 
@@ -347,11 +348,13 @@ def delete_job(jid: str):
         busy = db.query("SELECT id FROM renders WHERE clip_id=? AND status IN ('queued','rendering')", [c["id"]])
         if busy:
             raise HTTPException(409, "A clip of this project is being exported. Try again when it finishes.")
+        if db.query("SELECT id FROM posts WHERE clip_id=? AND status IN ('scheduled','uploading') LIMIT 1", [c["id"]]):
+            raise HTTPException(409, "A clip of this project is scheduled to be posted. Cancel it on the Posts page first.")
     for c in db.query("SELECT id FROM clips WHERE job_id=?", [jid]):
         freed += _dir_bytes(CLIPS / c["id"])
         shutil.rmtree(CLIPS / c["id"], ignore_errors=True)
         db.delete("renders", "clip_id=?", [c["id"]])
-        db.delete("posts", "clip_id=?", [c["id"]])
+        db.delete("posts", "clip_id=? AND status NOT IN ('done','handed')", [c["id"]])      # published ones keep their numbers
     db.delete("clips", "job_id=?", [jid])
     db.delete("candidates", "job_id=?", [jid])
     shutil.rmtree(JOBS / jid, ignore_errors=True)
@@ -361,6 +364,7 @@ def delete_job(jid: str):
         freed += _dir_bytes(SOURCES / sid)
         shutil.rmtree(SOURCES / sid, ignore_errors=True)     # rmtree removes symlinks, never their targets
         db.delete("sources", "id=?", [sid])
+    freed += broll.prune()
     log.info("deleted project %s, freed %.1f MB", jid, freed / 1e6)
     return {"ok": True, "freed_bytes": freed}
 
@@ -424,7 +428,7 @@ def _clip_card(c: dict) -> dict:
         try:
             preset = json.loads(r.pop("preset") or "{}")
             opts = {k: preset[k] for k in ("height", "audio_kbps", "container")}
-            r["current"] = preset.get("sig") == _render_sig(c, opts)
+            r["current"] = preset.get("sig") == exports.signature(c, opts)
         except (ValueError, KeyError):
             r["current"] = None
     c["renders"] = rows
@@ -663,35 +667,11 @@ class RenderIn(BaseModel):
     container: str = "mp4"        # mp4 | mov
 
 
-def _render_sig(clip: dict, opts: dict) -> str:
-    """Fingerprint of everything that changes the exported file, so an unchanged clip is not rendered twice."""
-    meta = clip.get("meta") or {}
-    logo = (clip.get("edits") or {}).get("logo") or {}
-    lp = brands.logo_path(str(logo["brand"])) if logo.get("brand") else None
-    blob = json.dumps([clip["start"], clip["end"], clip.get("edits"), clip.get("caption_style"), clip.get("caption_lang"),
-                       meta.get("title"), meta.get("hashtags"), meta.get("hook_line"), opts,
-                       lp.stat().st_mtime if lp and lp.exists() else None], sort_keys=True, default=str)
-    return hashlib.sha1(blob.encode()).hexdigest()[:16]
-
-
 def _queue_render(clip: dict, body: "RenderIn", reuse: bool = False) -> dict:
-    if body.height not in render.RESOLUTIONS or body.audio_kbps not in render.AUDIO_KBPS or body.container not in render.CONTAINERS:
-        raise HTTPException(400, "Unsupported resolution, audio quality or format.")
-    opts = {"height": body.height, "audio_kbps": body.audio_kbps, "container": body.container}
-    sig = _render_sig(clip, opts)
-    if reuse:
-        for r in db.query("SELECT * FROM renders WHERE clip_id=? AND status IN ('done','queued','rendering') ORDER BY created_at DESC", [clip["id"]]):
-            try:
-                same = json.loads(r["preset"] or "{}").get("sig") == sig
-            except ValueError:
-                same = False
-            if same and (r["status"] != "done" or (r["path"] and Path(r["path"]).exists())):
-                return r
-    rid = db.new_id("rnd")
-    db.insert("renders", {"id": rid, "clip_id": clip["id"], "preset": json.dumps({**opts, "sig": sig}), "status": "queued",
-                          "progress": 0, "created_at": db.now()})
-    runner.enqueue("render", rid)
-    return db.get("renders", rid)
+    try:
+        return exports.queue(clip, {"height": body.height, "audio_kbps": body.audio_kbps, "container": body.container}, reuse)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/v1/clips/{cid}/render")
@@ -840,6 +820,22 @@ def asset_peaks(aid: str):
     if p is None:
         raise HTTPException(404, "File not found.")
     return studio.peaks(p, studio.ASSETS / f"{aid}.peaks.json")
+
+
+@app.get("/v1/assets/{aid}/thumb.jpg")
+def asset_thumb(aid: str):
+    if studio.asset_path(aid) is None or not studio.thumb_path(aid).exists():
+        raise HTTPException(404, "File not found.")
+    return FileResponse(studio.thumb_path(aid), media_type="image/jpeg", headers={"Cache-Control": "max-age=31536000, immutable"})
+
+
+@app.post("/v1/clips/{cid}/broll")
+def clip_broll(cid: str):
+    """Stock footage for this clip as Studio layers. The Studio adds them, so they can be undone."""
+    try:
+        return {"layers": broll.suggest(_404(db.get("clips", cid), "clip"))}
+    except broll.BrollError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.delete("/v1/assets/{aid}")
@@ -1043,6 +1039,98 @@ def get_post(pid: str):
 @app.get("/v1/clips/{cid}/posts")
 def clip_posts(cid: str):
     return db.query("SELECT * FROM posts WHERE clip_id=? ORDER BY created_at DESC", [cid])
+
+
+# ------------------------------------------------------------------ approve, schedule, results
+
+class PlanIn(BaseModel):
+    clip_id: str
+    platforms: list[str]
+    title: str = ""
+    caption: str = ""
+    privacy: str = "public"
+    at: float | None = None       # unix seconds; None = the next free time of the weekly plan
+    now: bool = False
+
+
+class PostPatch(BaseModel):
+    at: float | None = None
+    now: bool = False
+    title: str | None = None
+    caption: str | None = None
+
+
+class PostingIn(BaseModel):
+    days: list[int] | None = None
+    times: list[str] | None = None
+    platforms: list[str] | None = None
+    privacy: str | None = None
+    yt_early: bool | None = None
+
+
+class ReviewIn(BaseModel):
+    skip: bool
+
+
+@app.get("/v1/posting")
+def posting(channels_only: bool = False):
+    """Everything the Posts page shows, except results."""
+    return {"waiting": posts.waiting(channels_only), "planned": posts.planned(), "settings": posts.settings(), "next": posts.next_slots(1),
+            "accounts": social.status(), "awake": channels.keep_awake(), "can_awake": sys.platform == "darwin"}
+
+
+@app.put("/v1/posting/settings")
+def posting_settings(body: PostingIn):
+    try:
+        return posts.save_settings(body.model_dump(exclude_none=True))
+    except posts.PlanError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/v1/posting/plan")
+def posting_plan(body: PlanIn):
+    """Approve a clip: it is posted at the given time, or at the next free one."""
+    clip = _404(db.get("clips", body.clip_id), "clip")
+    try:
+        return posts.plan(clip, body.platforms, body.title, body.caption, body.privacy, body.at, body.now)
+    except posts.PlanError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.patch("/v1/posts/{pid}")
+def posting_change(pid: str, body: PostPatch):
+    try:
+        return posts.change(pid, body.at, body.now, body.title, body.caption)
+    except posts.PlanError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/v1/posts/{pid}")
+def posting_cancel(pid: str):
+    try:
+        posts.cancel(pid)
+    except posts.PlanError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+@app.post("/v1/clips/{cid}/review")
+def posting_review(cid: str, body: ReviewIn):
+    """Take a clip out of the waiting list without posting it, or put it back."""
+    _404(db.get("clips", cid), "clip")
+    posts.review(cid, "skipped" if body.skip else None)
+    return {"ok": True}
+
+
+@app.get("/v1/stats")
+def post_stats():
+    return stats.summary()
+
+
+@app.post("/v1/stats/refresh")
+def refresh_stats():
+    problems = stats.refresh(force=True)
+    return {**stats.summary(), "problems": problems}
 
 
 # ------------------------------------------------------------------ settings + native file dialogs

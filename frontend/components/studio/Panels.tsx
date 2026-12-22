@@ -1,11 +1,12 @@
 "use client";
 import { ReactNode, useRef, useState } from "react";
-import { api, API, Asset, Clip, ImageLayer, Layer, Piece, Sound, TextLayer, upload } from "@/lib/api";
+import { api, API, Asset, Clip, ImageLayer, Layer, Piece, Sound, TextLayer, upload, VideoLayer } from "@/lib/api";
 import { FontInfo, useFonts } from "@/lib/fonts";
 import { TKey, useT } from "@/lib/i18n";
 import { go } from "../App";
+import Icon from "../Icons";
 import { Seg, STYLE_OPTIONS } from "../NewProject";
-import { clamp, Doc, fmt, TEXT_PRESETS } from "./model";
+import { clamp, coverWidth, Doc, fmt, TEXT_PRESETS } from "./model";
 import { Sel } from "./Stage";
 
 const SWATCHES = ["#FFFFFF", "#111111", "#FFE600", "#3DFF7A", "#00E5FF", "#FF3DA5", "#FF8A00", "#FF3B30", "#8B5CF6"];
@@ -75,9 +76,9 @@ function H({ children }: { children: ReactNode }) {
 
 export type LibTab = "text" | "media" | "audio" | "fonts" | "layout";
 
-export function Library({ tab, setTab, assets, reloadAssets, onText, onImage, onSound, layout }: {
+export function Library({ tab, setTab, assets, reloadAssets, onText, onImage, onBroll, onSound, layout }: {
   tab: LibTab; setTab: (t: LibTab) => void; assets: Asset[]; reloadAssets: () => void;
-  onText: (p: Partial<TextLayer>) => void; onImage: (a: Asset) => void; onSound: (a: Asset) => void;
+  onText: (p: Partial<TextLayer>) => void; onImage: (a: Asset) => void; onBroll: () => Promise<number>; onSound: (a: Asset) => void;
   /** The layout tab's content (templates, facecam and gameplay boxes). */
   layout: ReactNode;
 }) {
@@ -85,6 +86,8 @@ export function Library({ tab, setTab, assets, reloadAssets, onText, onImage, on
   const fonts = useFonts();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [finding, setFinding] = useState(false);
+  const [found, setFound] = useState<number | null>(null);
   const [hearing, setHearing] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
 
@@ -118,7 +121,11 @@ export function Library({ tab, setTab, assets, reloadAssets, onText, onImage, on
       <input type="file" className="sr-only" accept={accept} multiple disabled={busy} onChange={(e) => { send(e.target.files, kind); e.target.value = ""; }} />
     </label>
   );
-  const images = assets.filter((a) => a.kind === "image");
+  const findBroll = async () => {
+    setFinding(true); setError(""); setFound(null);
+    try { setFound(await onBroll()); } catch (e) { setError((e as Error).message); } finally { setFinding(false); }
+  };
+  const images = assets.filter((a) => a.kind !== "audio");
   const sounds = assets.filter((a) => a.kind === "audio");
 
   return (
@@ -156,14 +163,20 @@ export function Library({ tab, setTab, assets, reloadAssets, onText, onImage, on
         )}
         {tab === "media" && (
           <>
-            {picker("image/png,image/jpeg,image/webp,image/gif", "asset", t("stUploadImage"))}
+            <div className="space-y-2 rounded-xl border border-line bg-bg p-3">
+              <button type="button" className="btn w-full" onClick={findBroll} disabled={finding}><Icon name="film" /> {t(finding ? "brFinding" : "brFind")}</button>
+              <p className="text-xs text-mute" aria-live="polite">{found === null ? t("brHint") : found === 0 ? t("brNone") : t("brAdded").replace("{n}", String(found))}</p>
+              {error.includes("Pexels") && <button type="button" className="link" onClick={() => go("/settings")}>{t("settings")} →</button>}
+            </div>
+            {picker("image/png,image/jpeg,image/webp,image/gif,video/mp4,video/quicktime,video/webm", "asset", t("stUploadImage"))}
             <p className="text-xs text-mute">{t("stMediaHint")}</p>
             <div className="grid grid-cols-3 gap-2">
               {images.map((a) => (
                 <div key={a.id} className="group relative aspect-square overflow-hidden rounded-lg border border-line bg-black/40">
                   <button type="button" className="h-full w-full" onClick={() => onImage(a)} title={`${t("stAdd")}: ${a.name}`}>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={`${API}/v1/assets/${a.id}/file`} alt={a.name} className="h-full w-full object-contain" />
+                    <img src={`${API}/v1/assets/${a.id}/${a.kind === "video" ? "thumb.jpg" : "file"}`} alt={a.name} className={`h-full w-full ${a.kind === "video" ? "object-cover" : "object-contain"}`} />
+                    {a.kind === "video" && <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] tabular-nums">▶ {Math.round(a.duration_s ?? 0)}s</span>}
                   </button>
                   <button type="button" onClick={() => remove(a)} aria-label={`${t("delete")} ${a.name}`}
                     className="absolute right-0.5 top-0.5 hidden h-5 w-5 items-center justify-center rounded bg-black/70 text-xs group-hover:flex">×</button>
@@ -243,7 +256,7 @@ export function Inspector({ clip, doc, sel, T, change, onSplit, onDelete, onDupl
   const sound = sel?.kind === "sound" ? doc.audio.find((s) => s.id === sel.id) : undefined;
   const piece = sel?.kind === "piece" ? doc.pieces.find((p) => p.id === sel.id) : undefined;
 
-  const setLayer = (p: Partial<TextLayer> | Partial<ImageLayer>, commit = true, key?: string) =>
+  const setLayer = (p: Partial<TextLayer> | Partial<ImageLayer> | Partial<VideoLayer>, commit = true, key?: string) =>
     change((d) => ({ ...d, layers: d.layers.map((l) => (l.id === layer!.id ? ({ ...l, ...p } as Layer) : l)) }), commit, key ?? `${layer!.id}:${Object.keys(p).join()}`);
   const setSound = (p: Partial<Sound>, commit = true) =>
     change((d) => ({ ...d, audio: d.audio.map((s) => (s.id === sound!.id ? { ...s, ...p } : s)) }), commit, `${sound!.id}:${Object.keys(p).join()}`);
@@ -309,19 +322,21 @@ export function Inspector({ clip, doc, sel, T, change, onSplit, onDelete, onDupl
       </div>
     );
   }
-  if (layer?.kind === "image") {
+  if (layer?.kind === "image" || layer?.kind === "video") {
     const l = layer;
     const a = assets.find((x) => x.id === l.asset);
     return (
       <div className="space-y-4">
-        <H>{t("stImage")}</H>
+        <H>{t(l.kind === "video" ? "brTitle" : "stImage")}</H>
         <p className="truncate text-xs text-mute">{a?.name}</p>
-        <Range label={t("size")} value={Math.round(l.w * 100)} min={2} max={300} unit="%" onChange={(v, c) => setLayer({ w: v / 100 }, c)} />
+        {a?.stock && <p className="text-xs text-mute">{t("brBy")} <a className="underline hover:text-ink" href={a.stock.url} target="_blank" rel="noreferrer">{a.stock.by ?? "Pexels"} · Pexels</a></p>}
+        {l.kind === "video" && <Range label={t("brFrom")} value={l.in} min={0} max={Math.max(0.1, (a?.duration_s ?? 1) - 0.1)} step={0.1} unit="s" onChange={(v, c) => setLayer({ in: v }, c)} reset={0} />}
+        <Range label={t("size")} value={Math.round(l.w * 100)} min={2} max={l.kind === "video" ? 600 : 300} unit="%" onChange={(v, c) => setLayer({ w: v / 100 }, c)} />
         <Range label={t("opacity")} value={Math.round(l.opacity * 100)} min={0} max={100} unit="%" onChange={(v, c) => setLayer({ opacity: v / 100 }, c)} reset={100} />
         <Range label={t("stRotation")} value={l.rotation} min={-180} max={180} unit="°" onChange={(v, c) => setLayer({ rotation: v }, c)} reset={0} />
         <div className="flex flex-wrap gap-1.5">
           <button type="button" className="btn px-2.5 py-1.5 text-xs" onClick={() => setLayer({ x: 0.5, y: 0.5 })}>{t("stCenter")}</button>
-          <button type="button" className="btn px-2.5 py-1.5 text-xs" onClick={() => setLayer({ x: 0.5, y: 0.5, w: 1 })}>{t("stFillWidth")}</button>
+          <button type="button" className="btn px-2.5 py-1.5 text-xs" onClick={() => setLayer({ x: 0.5, y: 0.5, w: l.kind === "video" ? coverWidth((a?.width ?? 9) / (a?.height ?? 16)) : 1 })}>{t(l.kind === "video" ? "brFill" : "stFillWidth")}</button>
         </div>
         {timing(l.start, l.end, (s, e) => setLayer({ start: s, end: e }))}
         {actions()}

@@ -15,7 +15,17 @@ export type Brand = { id: string; name: string; caption_style: string; cap: Part
   logo: Omit<Logo, "brand">; has_logo: boolean; logo_v: number };
 export type KeyInfo = { name: string; group: string; label: string; url: string; need: string; help: string; set: boolean; hint: string; choices?: string[]; value?: string };
 export type SocialStatus = Record<"youtube" | "tiktok" | "instagram", { configured: boolean; connected: boolean; account: string | null; redirect_uri: string | null }>;
-export type Post = { id: string; render_id: string; clip_id: string; platform: string; status: string; progress: number; url: string | null; error: string | null };
+export type Post = { id: string; render_id: string; clip_id: string; platform: string; status: string; progress: number; url: string | null; error: string | null;
+  due_at: number | null; published_at: number | null; title: string | null; caption: string | null; privacy: string | null; retry_at: number | null;
+  meta: { score?: number | null; duration_s?: number; style?: string; project?: string | null } | null;
+  views: number | null; likes: number | null; comments: number | null; shares: number | null; stats_at: number | null; gone: number | null;
+  render_status?: string | null; render_progress?: number | null; has_clip?: number };
+export type PostSettings = { days: number[]; times: string[]; platforms: string[]; privacy: string; yt_early: boolean };
+export type Posting = { waiting: { clips: { id: string; job_id: string; project: string; length: string; lift: number | null }[]; channels: number; all: number }; planned: Post[];
+  settings: PostSettings; next: number[]; accounts: SocialStatus; awake: boolean; can_awake: boolean };
+export type Stats = { posts: Post[]; totals: Record<"posts" | "views" | "likes" | "comments" | "shares", number>; checked_at: number | null;
+  trend: { day: string; views: number }[]; problems?: string[];
+  compare: { measured: number; needed: number; score_match: number | null; groups: Record<string, { name: string; n: number; lift: number }[]> } };
 export type Adjust = Partial<Record<"brightness" | "contrast" | "saturation" | "warmth" | "tint" | "sharpen" | "vignette", number>> & { look?: string | null };
 export type Scores = Record<"hook" | "clarity" | "payoff" | "emotion" | "pacing" | "value" | "loop" | "visual", number>;
 export type Render = { id: string; status: string; progress: number; duration_s?: number; size_bytes?: number; error?: string; saved_to?: string | null; current?: boolean | null };
@@ -49,7 +59,9 @@ export type TextLayer = {
 };
 export type ImageLayer = { id: string; kind: "image"; start: number; end: number; track: number; asset: string;
   x: number; y: number; w: number; rotation: number; opacity: number };
-export type Layer = TextLayer | ImageLayer;
+/** Silent footage (B-roll), drawn under the captions. "in" is where the footage starts. */
+export type VideoLayer = Omit<ImageLayer, "kind"> & { kind: "video"; in: number; auto: boolean };
+export type Layer = TextLayer | ImageLayer | VideoLayer;
 export type Sound = { id: string; asset: string; start: number; in: number; dur: number; volume: number;
   fade_in: number; fade_out: number; track: number };
 /** A rectangle on the source picture, 0-1 of its width and height. */
@@ -59,8 +71,8 @@ export type FrameTpl = "split" | "split_rev" | "pip" | "game" | "cam";
 export type Frame = { tpl: FrameTpl; cam: Box; game: Box; split: number; pip: { x: number; y: number; w: number }; border: boolean;
   cam_start: number | null; cam_end: number | null };
 export type StudioDoc = { pieces: Piece[] | null; volume: number; layers: Layer[]; audio: Sound[]; frame?: Frame | null };
-export type Asset = { id: string; kind: "image" | "audio"; name: string; file: string; size_bytes: number;
-  width?: number; height?: number; duration_s?: number };
+export type Asset = { id: string; kind: "image" | "audio" | "video"; name: string; file: string; size_bytes: number;
+  width?: number; height?: number; duration_s?: number; stock?: { id: number; by?: string; url?: string } };
 export type Peaks = { per_s: number; peaks: number[] };
 
 /** Upload a file's raw bytes (assets, fonts). */
@@ -79,7 +91,7 @@ export type Job = {
 };
 
 export type ClipOptions = { content: "talk" | "gaming"; language: string; caption_lang: string; length_preset: string; max_clips: number;
-  caption_style: string; topic: string | null; private: boolean };
+  caption_style: string; topic: string | null; private: boolean; broll: boolean };
 export type ChannelVideo = { id: string; url: string; title: string; duration_s: number | null; note: string | null; found_at: number;
   state: "waiting" | "project" | "skipped" | "failed" | "removed"; job_id: string | null; job_status: string | null; job_stage: string | null;
   job_error: string | null; clips: number; is_live: boolean };
