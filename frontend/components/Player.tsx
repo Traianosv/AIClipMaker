@@ -40,6 +40,37 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 export type Target = "cap" | "hook" | "logo";
 type Drag = { kind: Target; mode: "move" | "size"; px: number; py: number; x0: number; y0: number; s0: number; d0: number };
 
+/** Where a drag has brought the captions, hook or logo. r is the video's box on screen; snap = held on the centre line. */
+function dragPatch(e: RPointerEvent, d: Drag, r: DOMRect): { patch: Partial<Style> & Partial<Logo>; snap: boolean } {
+  if (d.mode === "size") {
+    const cx = r.left + d.x0 * r.width, cy = r.top + d.y0 * r.height;
+    const f = Math.hypot(e.clientX - cx, e.clientY - cy) / d.d0;
+    if (d.kind === "logo") return { patch: { scale: Math.round(clamp(d.s0 * f, 4, 60)) / 100 }, snap: false };
+    const s = Math.round(clamp(d.s0 * f, 40, 250));
+    return { patch: d.kind === "cap" ? { cap_scale: s } : { hook_scale: s }, snap: false };
+  }
+  let x = clamp(d.x0 + (e.clientX - d.px) / r.width, 0.05, 0.95);
+  const snap = Math.abs(x - 0.5) < 0.02;
+  if (snap) x = 0.5;
+  x = Math.round(x * 1000) / 1000;
+  const y = Math.round(clamp(d.y0 + (e.clientY - d.py) / r.height, 0.05, 0.95) * 1000) / 1000;
+  return { patch: d.kind === "hook" ? { hook_x: x, hook_y: y } : { x, y }, snap };
+}
+
+/** Red button on the selected hook headline. */
+function DeleteHook({ st, onClick }: { st: Style; onClick: () => void }) {
+  const tr = useT();
+  return (
+    <button type="button" onClick={onClick} onPointerDown={(e) => e.stopPropagation()}
+      aria-label={tr("deleteHook")} title={tr("deleteHook")}
+      className={`absolute flex h-7 w-7 items-center justify-center rounded-full border-2 border-black bg-bad text-white shadow-lg hover:brightness-110 ${
+        st.hook_y < 0.12 ? "-bottom-5 left-1/2 -translate-x-1/2" : st.hook_x > 0.55 ? "-left-4 -top-5" : "-right-4 -top-5"}`}
+      style={{ pointerEvents: "auto", cursor: "pointer" }}>
+      <Icon name="trash" size={14} />
+    </button>
+  );
+}
+
 /**
  * Plays the clean 540p preview and draws captions, hook headline and progress bar on top,
  * skipping cut segments live — so every edit shows instantly and matches the final render.
@@ -56,7 +87,6 @@ export default function Player({
   onDeleteHook?: () => void;
   logo?: Logo | null; onLogo?: (patch: Partial<Logo>, commit: boolean) => void;
 }) {
-  const tr = useT();
   const video = useRef<HTMLVideoElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const sync = useRef<() => void>(() => {});
@@ -156,22 +186,9 @@ export default function Player({
       d0: Math.max(8, Math.hypot(e.clientX - cx, e.clientY - cy)) });
   };
   const patchFor = (e: RPointerEvent, d: Drag): Partial<Style> & Partial<Logo> => {
-    const r = box.current!.getBoundingClientRect();
-    if (d.mode === "size") {
-      const cx = r.left + d.x0 * r.width, cy = r.top + d.y0 * r.height;
-      const f = Math.hypot(e.clientX - cx, e.clientY - cy) / d.d0;
-      if (d.kind === "logo") return { scale: Math.round(clamp(d.s0 * f, 4, 60)) / 100 };
-      const s = Math.round(clamp(d.s0 * f, 40, 250));
-      return d.kind === "cap" ? { cap_scale: s } : { hook_scale: s };
-    }
-    let x = clamp(d.x0 + (e.clientX - d.px) / r.width, 0.05, 0.95);
-    const y = clamp(d.y0 + (e.clientY - d.py) / r.height, 0.05, 0.95);
-    const snap = Math.abs(x - 0.5) < 0.02;
-    if (snap) x = 0.5;
+    const { patch, snap } = dragPatch(e, d, box.current!.getBoundingClientRect());
     setGuide(snap);
-    x = Math.round(x * 1000) / 1000;
-    if (d.kind === "logo") return { x, y: Math.round(y * 1000) / 1000 };
-    return d.kind === "cap" ? { x, y: Math.round(y * 1000) / 1000 } : { hook_x: x, hook_y: Math.round(y * 1000) / 1000 };
+    return patch;
   };
   const emit = (d: Drag, p: Partial<Style> & Partial<Logo>, commit: boolean) =>
     d.kind === "logo" ? onLogo?.(p as Partial<Logo>, commit) : onStyle?.(p as Partial<Style>, commit);
@@ -269,15 +286,7 @@ export default function Player({
               {greekUpper(clip.hook_text ?? "")}
             </span>
             {handle("hook")}
-            {editable && selected === "hook" && onDeleteHook && !drag && (
-              <button type="button" onClick={onDeleteHook} onPointerDown={(e) => e.stopPropagation()}
-                aria-label={tr("deleteHook")} title={tr("deleteHook")}
-                className={`absolute flex h-7 w-7 items-center justify-center rounded-full border-2 border-black bg-bad text-white shadow-lg hover:brightness-110 ${
-                  st.hook_y < 0.12 ? "-bottom-5 left-1/2 -translate-x-1/2" : st.hook_x > 0.55 ? "-left-4 -top-5" : "-right-4 -top-5"}`}
-                style={{ pointerEvents: "auto", cursor: "pointer" }}>
-                <Icon name="trash" size={14} />
-              </button>
-            )}
+            {editable && selected === "hook" && onDeleteHook && !drag && <DeleteHook st={st} onClick={onDeleteHook} />}
           </span>
         </div>
       )}
@@ -322,16 +331,21 @@ export default function Player({
 }
 
 /**
- * Captions, hook headline, brand logo and progress bar for a given moment, without editing handles.
- * Used by the Studio preview. t is source time (captions follow the footage), out is output time.
+ * Captions, hook headline, brand logo and progress bar for a given moment, for the Studio preview.
+ * The captions and the hook can be dragged and resized; moves are reported through onStyle. t is source time (captions follow the footage), out is output time.
  */
-export function StaticOverlays({ clip, st, t, out, width, showFirst = false }: {
-  clip: Clip; st: Style; t: number; out: number; width: number; showFirst?: boolean;
+export function StaticOverlays({ clip, st, t, out, width, playing, selected, onSelect, onStyle, onDeleteHook }: {
+  clip: Clip; st: Style; t: number; out: number; width: number; playing: boolean;
+  selected: "cap" | "hook" | null; onSelect: (t: "cap" | "hook") => void;
+  onStyle: (patch: Partial<Style>, commit: boolean) => void; onDeleteHook: () => void;
 }) {
+  const layer = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [guide, setGuide] = useState(false);
   const [logoAspect, setLogoAspect] = useState(1);
   const k = width / 1080;
   const live = clip.toggles.captions ? clip.chunks.find((c) => t >= c.start && t < c.end) : undefined;
-  const chunk = live ?? (showFirst && clip.toggles.captions ? clip.chunks[0] : undefined);
+  const chunk = live ?? (selected === "cap" && !playing && clip.toggles.captions ? clip.chunks[0] : undefined);
   const activeIdx = live ? live.words.reduce((acc, w, i) => (t >= w.start ? i : acc), 0) : -1;
   const capK = st.cap_scale / 100;
   const limit = fitWidth(st.cap_scale);
@@ -347,8 +361,45 @@ export function StaticOverlays({ clip, st, t, out, width, showFirst = false }: {
   const font = `"${st.font}", Arial, Helvetica, sans-serif`;
   const hookK = st.hook_scale / 100;
   const lg = clip.logo;
+
+  const start = (kind: "cap" | "hook", mode: Drag["mode"]) => (e: RPointerEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    onSelect(kind);
+    const r = layer.current!.getBoundingClientRect();
+    const [x0, y0, s0] = kind === "cap" ? [st.x, st.y, st.cap_scale] : [st.hook_x, st.hook_y, st.hook_scale];
+    setDrag({ kind, mode, px: e.clientX, py: e.clientY, x0, y0, s0,
+      d0: Math.max(8, Math.hypot(e.clientX - r.left - x0 * r.width, e.clientY - r.top - y0 * r.height)) });
+  };
+  const emit = (e: RPointerEvent, commit: boolean) => {
+    const { patch, snap } = dragPatch(e, drag!, layer.current!.getBoundingClientRect());
+    setGuide(snap && !commit);
+    onStyle(patch, commit);
+  };
+  const moved = (e: RPointerEvent) => !!drag && Math.hypot(e.clientX - drag.px, e.clientY - drag.py) > 2;
+  const wasMoved = useRef(false);
+  const move = (e: RPointerEvent) => { if (moved(e)) wasMoved.current = true; if (drag && wasMoved.current) emit(e, false); };
+  const end = (e: RPointerEvent) => {
+    if (drag && wasMoved.current) emit(e, true);
+    wasMoved.current = false;
+    setDrag(null);
+    setGuide(false);
+  };
+  const grab = (kind: "cap" | "hook") => ({
+    className: "relative inline-block", onPointerDown: start(kind, "move"), onPointerMove: move, onPointerUp: end, onPointerCancel: end,
+    style: { outline: selected === kind ? "1.5px solid #ffe600" : playing ? undefined : "1px dashed rgba(255,255,255,0.35)", outlineOffset: 4,
+      cursor: drag ? "grabbing" : "grab", pointerEvents: "auto" as const, touchAction: "none" as const },
+  });
+  const handle = (kind: "cap" | "hook") => selected === kind && (
+    <span onPointerDown={start(kind, "size")} onPointerMove={move} onPointerUp={end} onPointerCancel={end}
+      aria-label="Resize" role="slider" aria-valuenow={kind === "cap" ? st.cap_scale : st.hook_scale}
+      className="absolute -bottom-3 -right-3 h-3.5 w-3.5 rounded-sm border-2 border-black bg-accent"
+      style={{ cursor: "nwse-resize", pointerEvents: "auto", touchAction: "none" }} />
+  );
   return (
-    <>
+    <div ref={layer} className="pointer-events-none absolute inset-0">
+      {guide && <div className="absolute inset-y-0 left-1/2 w-px bg-accent/80" aria-hidden />}
       {clip.toggles.progress_bar && (
         <div className="pointer-events-none absolute left-0 top-0 h-[0.5%] bg-accent" style={{ width: `${(100 * out) / Math.max(0.1, clip.out_duration_s)}%` }} />
       )}
@@ -362,11 +413,15 @@ export function StaticOverlays({ clip, st, t, out, width, showFirst = false }: {
             onLoad={(e) => setLogoAspect(e.currentTarget.naturalHeight / Math.max(1, e.currentTarget.naturalWidth))} />
         );
       })()}
-      {clip.toggles.hook_text && clip.hook_text && out < 3 && (
+      {clip.toggles.hook_text && clip.hook_text && (out < 3 || (selected === "hook" && !playing)) && (
         <div className="pointer-events-none absolute text-center font-extrabold leading-tight"
           style={{ left: `${st.hook_x * 100}%`, top: `${st.hook_y * 100}%`, transform: "translate(-50%,-50%)", width: "76%", fontSize: 68 * hookK * k, fontFamily: font }}>
+          <span {...grab("hook")}>
           <span style={{ background: st.hook_bg, color: st.hook_color, padding: `${10 * hookK * k}px ${18 * hookK * k}px`, boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone" }}>
             {greekUpper(clip.hook_text)}
+          </span>
+          {handle("hook")}
+          {selected === "hook" && !drag && <DeleteHook st={st} onClick={onDeleteHook} />}
           </span>
         </div>
       )}
@@ -375,6 +430,7 @@ export function StaticOverlays({ clip, st, t, out, width, showFirst = false }: {
           style={{ left: `${st.x * 100}%`, top: `${st.y * 100}%`, width: `${(limit / 1080) * 100}%`,
             transform: `translate(-50%, ${st.anchor === "middle" ? "-50%" : "-100%"})`, fontSize: fs, fontWeight: st.bold ? 800 : 500, fontFamily: font,
             opacity: live ? 1 : 0.6 }}>
+          <span {...grab("cap")}>
           <span style={st.box ? { background: hexA(st.box_color, st.box_opacity), padding: `${8 * capK * k}px ${14 * capK * k}px`, boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone" } : undefined}>
             {chunk.words.map((w, i) => (
               <span key={i} style={{ color: st.animate && i === activeIdx ? st.active : w.key ? st.accent : st.color, display: "inline-block",
@@ -384,8 +440,10 @@ export function StaticOverlays({ clip, st, t, out, width, showFirst = false }: {
               </span>
             )).flatMap((el, i) => (breaks.has(i) ? [el, <br key={`br${i}`} />] : [el]))}
           </span>
+          {handle("cap")}
+          </span>
         </div>
       )}
-    </>
+    </div>
   );
 }

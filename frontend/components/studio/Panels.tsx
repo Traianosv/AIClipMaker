@@ -1,6 +1,6 @@
 "use client";
 import { ReactNode, useRef, useState } from "react";
-import { api, API, Asset, Clip, ImageLayer, Layer, Piece, Sound, TextLayer, upload, VideoLayer } from "@/lib/api";
+import { api, API, Asset, Clip, ImageLayer, Layer, Piece, Sound, Style, TextLayer, upload, VideoLayer } from "@/lib/api";
 import { FontInfo, useFonts } from "@/lib/fonts";
 import { TKey, useT } from "@/lib/i18n";
 import { go } from "../App";
@@ -244,11 +244,13 @@ function FontList({ custom, reload }: { custom: FontInfo[]; reload: () => void }
 
 // ---------------------------------------------------------------- inspector (right)
 
-export function Inspector({ clip, doc, sel, T, change, onSplit, onDelete, onDuplicate, patchClip, assets }: {
+export function Inspector({ clip, doc, sel, T, change, onSplit, onDelete, onDuplicate, patchClip, setLook, assets }: {
   clip: Clip; doc: Doc; sel: Sel; T: number;
   change: (fn: (d: Doc) => Doc, commit: boolean, key?: string) => void;
   onSplit: () => void; onDelete: () => void; onDuplicate: () => void;
   patchClip: (body: Record<string, unknown>) => void; assets: Asset[];
+  /** Move or resize the captions or the hook headline. */
+  setLook: (p: Partial<Style>, commit: boolean, key?: string) => void;
 }) {
   const t = useT();
   const fonts = useFonts();
@@ -384,6 +386,30 @@ export function Inspector({ clip, doc, sel, T, change, onSplit, onDelete, onDupl
       </div>
     );
   }
+  const hookSwitch = (
+    <label className="flex items-center justify-between text-sm">
+      <span>{t("t_hook_text")}</span>
+      <input type="checkbox" className="h-4 w-4 accent-[#ffe600]" checked={!!clip.toggles.hook_text}
+        onChange={(e) => { const hook = e.target.checked; change((d) => ({ ...d, look: { ...d.look, hook } }), true); }} />
+    </label>
+  );
+  if (sel?.kind === "hook") {
+    return (
+      <div className="space-y-4">
+        <H>{t("hookSection")}</H>
+        {hookSwitch}
+        <p className="text-xs text-mute">{t("stDragHint")}</p>
+        <Range label={t("size")} value={clip.style.hook_scale} min={40} max={250} unit="%" onChange={(v, c) => setLook({ hook_scale: v }, c, "hook_scale")} reset={100} />
+        <div className="flex flex-wrap gap-1.5">
+          {([["top", 0.2], ["middle", 0.5], ["bottom", 0.8]] as const).map(([k, y]) => (
+            <button key={k} type="button" className="btn px-2.5 py-1.5 text-xs" onClick={() => setLook({ hook_y: y }, true)}>{t(k as TKey)}</button>
+          ))}
+          <button type="button" className="btn px-2.5 py-1.5 text-xs" onClick={() => setLook({ hook_x: 0.5 }, true)}>{t("centerX")}</button>
+        </div>
+        <button type="button" className="btn w-full text-xs" onClick={() => go(`/clips/${clip.id}`)}>{t("stMoreCaption")} →</button>
+      </div>
+    );
+  }
   if (sel?.kind === "caption") {
     const st = clip.style;
     return (
@@ -393,21 +419,24 @@ export function Inspector({ clip, doc, sel, T, change, onSplit, onDelete, onDupl
           <span>{t("cc")}</span>
           <input type="checkbox" className="h-4 w-4 accent-[#ffe600]" checked={!!clip.toggles.captions} onChange={(e) => patchClip({ edits: { toggles: { captions: e.target.checked } } })} />
         </label>
+        {hookSwitch}
+        <p className="text-xs text-mute">{t("stDragHint")}</p>
         <Seg label={t("style")} value={clip.caption_style} onChange={(v) => patchClip({ caption_style: v })} options={STYLE_OPTIONS} />
         <Row label={t("font")}>
           <select className="field" value={st.font} style={{ fontFamily: `"${st.font}"` }} onChange={(e) => patchClip({ edits: { cap: { font: e.target.value } } })}>
             {fonts.all.map((f) => <option key={f} value={f} style={{ fontFamily: `"${f}"` }}>{f}</option>)}
           </select>
         </Row>
-        <Range label={t("size")} value={st.cap_scale} min={40} max={250} unit="%" onChange={(v, c) => c && patchClip({ edits: { cap: { cap_scale: v } } })} reset={100} />
+        <Range label={t("size")} value={st.cap_scale} min={40} max={250} unit="%" onChange={(v, c) => setLook({ cap_scale: v }, c, "cap_scale")} reset={100} />
         <div className="grid grid-cols-2 gap-3">
           <Color label={t("textColor")} value={st.color} onChange={(v) => patchClip({ edits: { cap: { color: v } } })} />
           <Color label={t("highlight")} value={st.active} onChange={(v) => patchClip({ edits: { cap: { active: v } } })} />
         </div>
         <div className="flex flex-wrap gap-1.5">
           {([["top", 0.3], ["middle", 0.5], ["bottom", 0.69]] as const).map(([k, y]) => (
-            <button key={k} type="button" className="btn px-2.5 py-1.5 text-xs" onClick={() => patchClip({ edits: { cap: { y } } })}>{t(k as TKey)}</button>
+            <button key={k} type="button" className="btn px-2.5 py-1.5 text-xs" onClick={() => setLook({ y }, true)}>{t(k as TKey)}</button>
           ))}
+          <button type="button" className="btn px-2.5 py-1.5 text-xs" onClick={() => setLook({ x: 0.5 }, true)}>{t("centerX")}</button>
         </div>
         <CaptionWords clip={clip} T={T} doc={doc} patchClip={patchClip} />
         <button type="button" className="btn w-full text-xs" onClick={() => go(`/clips/${clip.id}`)}>{t("stMoreCaption")} →</button>

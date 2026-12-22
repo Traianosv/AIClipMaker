@@ -1,13 +1,13 @@
 "use client";
 import { CSSProperties, PointerEvent as RPointerEvent, useEffect, useId, useRef, useState } from "react";
-import { API, Asset, Clip, ImageLayer, Layer } from "@/lib/api";
+import { API, Asset, Clip, ImageLayer, Layer, Style } from "@/lib/api";
 import { GradeFilter, isNeutral, vignetteStyle } from "@/lib/grade";
 import { StaticOverlays } from "../Player";
 import { camShown, drawFrame, frameGeometry } from "./frame";
 import { boxStyle, LayerVideo, TextBody, textStyle } from "./Layers";
 import { at, clamp, Doc, Span, spans, totalLen } from "./model";
 
-export type Sel = { kind: "piece" | "layer" | "sound" | "caption"; id: string } | null;
+export type Sel = { kind: "piece" | "layer" | "sound" | "caption" | "hook"; id: string } | null;
 type Drag = { id: string; mode: "move" | "scale" | "rotate"; px: number; py: number; l0: Layer; cx: number; cy: number; d0: number; a0: number };
 
 /**
@@ -15,9 +15,11 @@ type Drag = { id: string; mode: "move" | "scale" | "rotate"; px: number; py: num
  * keeps music in step, and draws text, pictures, captions, hook and logo on top. Layers can be dragged,
  * scaled and rotated on the picture.
  */
-export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, onSelect, onLayer, assets, onEditText, onVideo, onPip }: {
+export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, onSelect, onLayer, assets, onEditText, onVideo, onPip, onStyle, onDeleteHook }: {
   clip: Clip; doc: Doc; T: number; setT: (t: number) => void; playing: boolean; setPlaying: (p: boolean) => void;
   sel: Sel; onSelect: (s: Sel) => void; onLayer: (id: string, patch: Partial<Layer>, commit: boolean) => void;
+  /** Captions or hook headline moved or resized on the picture. */
+  onStyle: (patch: Partial<Style>, commit: boolean) => void; onDeleteHook: () => void;
   assets: Asset[]; onEditText: (id: string) => void;
   /** The playing video element (the layout editor draws the source picture from it). */
   onVideo?: (v: HTMLVideoElement | null) => void;
@@ -227,7 +229,9 @@ export default function Stage({ clip, doc, T, setT, playing, setPlaying, sel, on
           </div>
         ))}
 
-        <StaticOverlays clip={clip} st={clip.style} t={src} out={T} width={size.w} showFirst={sel?.kind === "caption" && !playing} />
+        <StaticOverlays clip={clip} st={clip.style} t={src} out={T} width={size.w} playing={playing}
+          selected={sel?.kind === "caption" ? "cap" : sel?.kind === "hook" ? "hook" : null}
+          onSelect={(k) => onSelect({ kind: k === "cap" ? "caption" : "hook", id: "all" })} onStyle={onStyle} onDeleteHook={onDeleteHook} />
 
         {visible.map((ly) => ly.kind === "text" ? (
           <div key={ly.id} className="absolute" style={textStyle(ly, k)}>

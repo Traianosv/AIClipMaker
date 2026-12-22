@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, Asset, Clip, ExportOptions, Peaks, TextLayer, VideoLayer } from "@/lib/api";
+import { api, Asset, Clip, ExportOptions, Peaks, Style, TextLayer, VideoLayer } from "@/lib/api";
 import { useFonts } from "@/lib/fonts";
 import { useT } from "@/lib/i18n";
 import { go } from "../App";
@@ -10,7 +10,7 @@ import { LayoutPanel, SourceView } from "./LayoutEditor";
 import { Inspector, LibTab, Library } from "./Panels";
 import Stage, { Sel } from "./Stage";
 import Timeline, { LABEL } from "./Timeline";
-import { clamp, Doc, FPS, fmt, freeTrack, fromClip, newImage, newText, newVideo, splitPieces, toServer, totalLen, uid } from "./model";
+import { clamp, Doc, FPS, fmt, freeTrack, fromClip, Look, LOOK_KEYS, lookEdits, newImage, newText, newVideo, splitPieces, toServer, totalLen, uid } from "./model";
 
 const HISTORY = 100;
 
@@ -22,7 +22,13 @@ const HISTORY = 100;
 export default function Studio({ id }: { id: string }) {
   const t = useT();
   useFonts();
-  const [clip, setClip] = useState<Clip | null>(null);
+  const [clip, setClipState] = useState<Clip | null>(null);
+  const preset = useRef<Look["cap"]>({});          // the caption style's own places and sizes, for when Undo removes a move
+  const savedLook = useRef<Look | null>(null);
+  const setClip = useCallback((c: Clip) => {
+    for (const k of LOOK_KEYS) if (c.edits.cap?.[k] == null) preset.current[k] = c.style[k];
+    setClipState(c);
+  }, []);
   const [doc, setDocState] = useState<Doc | null>(null);
   const docRef = useRef<Doc | null>(null);
   const [T, setT] = useState(0);
@@ -53,17 +59,18 @@ export default function Studio({ id }: { id: string }) {
       setClip(c);
       const d = fromClip(c);
       docRef.current = d;
+      savedLook.current = d.look;
       setDocState(d);
       setT(0);
     }).catch((e) => setError(e.message));
     loadAssets();
-  }, [id, loadAssets]);
+  }, [id, loadAssets, setClip]);
   // wait for the preview if it is still rendering
   useEffect(() => {
     if (!clip || clip.preview_status === "ready" || clip.preview_status === "failed") return;
     const timer = setInterval(() => api<Clip>(`/v1/clips/${id}`).then((c) => { if (c.preview_status !== clip.preview_status) setClip(c); }).catch(() => {}), 1500);
     return () => clearInterval(timer);
-  }, [clip, id]);
+  }, [clip, id, setClip]);
   useEffect(() => {
     if (clip?.preview_status !== "ready") return;
     api<Peaks>(`/v1/clips/${id}/peaks`).then((p) => setPeaks((x) => ({ ...x, main: p }))).catch(() => {});
@@ -82,7 +89,8 @@ export default function Studio({ id }: { id: string }) {
     if (!d) return;
     setSave("saving");
     try {
-      const c = await api<Clip>(`/v1/clips/${id}`, { method: "PATCH", json: { edits: { studio: toServer(d) } } });
+      const c = await api<Clip>(`/v1/clips/${id}`, { method: "PATCH", json: { edits: { studio: toServer(d), ...(d.look !== savedLook.current ? lookEdits(d.look) : {}) } } });
+      savedLook.current = d.look;
       setClip(c);
       setSave(docRef.current === d ? "saved" : "pending");
       setError("");
@@ -90,7 +98,7 @@ export default function Studio({ id }: { id: string }) {
       setSave("error");
       setError((e as Error).message);
     }
-  }, [id]);
+  }, [id, setClip]);
   const scheduleSave = useCallback(() => {
     setSave("pending");
     if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -123,17 +131,17 @@ export default function Studio({ id }: { id: string }) {
 
   const restore = (d: Doc) => { docRef.current = d; setDocState(d); lastKey.current = null; scheduleSave(); };
   const undo = () => {
-    const prev = past[past.length - 1];
-    if (!prev || !docRef.current) return;
+    const prev = past[past.length - 1], cur = docRef.current;      // read now: restore() changes docRef before React runs the updaters
+    if (!prev || !cur) return;
     setPast(past.slice(0, -1));
-    setFuture((f) => [docRef.current!, ...f]);
+    setFuture((f) => [cur, ...f]);
     restore(prev);
   };
   const redo = () => {
-    const next = future[0];
-    if (!next || !docRef.current) return;
+    const next = future[0], cur = docRef.current;
+    if (!next || !cur) return;
     setFuture(future.slice(1));
-    setPast((p) => [...p, docRef.current!]);
+    setPast((p) => [...p, cur]);
     restore(next);
   };
 
@@ -200,8 +208,9 @@ export default function Studio({ id }: { id: string }) {
     if (pieces) change((d) => ({ ...d, auto: false, pieces }), true);
   };
   const remove = () => {
-    if (!doc || !sel) return;
-    if (sel.kind === "layer") change((d) => ({ ...d, layers: d.layers.filter((l) => l.id !== sel.id) }), true);
+    if (!doc || !sel || sel.kind === "caption") return;
+    if (sel.kind === "hook") change((d) => ({ ...d, look: { ...d.look, hook: false } }), true);
+    else if (sel.kind === "layer") change((d) => ({ ...d, layers: d.layers.filter((l) => l.id !== sel.id) }), true);
     else if (sel.kind === "sound") change((d) => ({ ...d, audio: d.audio.filter((s) => s.id !== sel.id) }), true);
     else if (sel.kind === "piece") {
       if (doc.pieces.length <= 1) { setError(t("stLastPiece")); return; }
@@ -275,6 +284,9 @@ export default function Studio({ id }: { id: string }) {
   if (!clip || !doc) return <div className="fixed inset-0 flex items-center justify-center bg-bg text-mute"><span className="animate-pulse">…</span></div>;
 
   const busySaving = save !== "saved";
+  // the clip as it looks with the unsaved moves of the captions and the headline
+  const view: Clip = { ...clip, style: { ...clip.style, ...preset.current, ...doc.look.cap }, toggles: { ...clip.toggles, hook_text: doc.look.hook } };
+  const setLook = (p: Partial<Style>, commit: boolean, key?: string) => change((d) => ({ ...d, look: { ...d.look, cap: { ...d.look.cap, ...p } } }), commit, key);
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-bg text-ink">
@@ -314,14 +326,14 @@ export default function Studio({ id }: { id: string }) {
             </div>
           )}
           <div className={`min-h-0 ${lib === "layout" && doc.frame ? "h-full flex-1" : "w-full flex-1"}`}>
-            <Stage clip={clip} doc={doc} T={T} setT={setT} playing={playing} setPlaying={setPlaying} sel={sel} onSelect={setSel} assets={assets}
+            <Stage clip={view} onStyle={setLook} onDeleteHook={remove} doc={doc} T={T} setT={setT} playing={playing} setPlaying={setPlaying} sel={sel} onSelect={setSel} assets={assets}
               onVideo={setVideo} onPip={(pip, commit) => change((d) => (d.frame ? { ...d, frame: { ...d.frame, pip } } : d), commit)}
               onLayer={(lid, p, commit) => change((d) => ({ ...d, layers: d.layers.map((l) => (l.id === lid ? ({ ...l, ...p } as typeof l) : l)) }), commit)}
               onEditText={(lid) => { setSel({ kind: "layer", id: lid }); setTimeout(() => (document.getElementById("studio-text") as HTMLTextAreaElement | null)?.select(), 30); }} />
           </div>
         </main>
         <aside className="hidden w-80 shrink-0 overflow-y-auto border-l border-line bg-panel p-4 lg:block" aria-label={t("stInspector")}>
-          <Inspector clip={clip} doc={doc} sel={sel} T={T} change={change} onSplit={split} onDelete={remove} onDuplicate={duplicate}
+          <Inspector clip={view} setLook={setLook} doc={doc} sel={sel} T={T} change={change} onSplit={split} onDelete={remove} onDuplicate={duplicate}
             patchClip={patchClip} assets={assets} />
         </aside>
       </div>
@@ -335,7 +347,7 @@ export default function Studio({ id }: { id: string }) {
           <span className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums text-mute">{fmt(T)} / {fmt(total)}</span>
           <span className="hidden h-5 w-px bg-line sm:block" />
           <button type="button" className="btn h-8 px-2.5 py-0 text-xs" onClick={split} title="S" aria-label={t("stSplit")}><Icon name="split" /><span className="hidden sm:inline">{t("stSplit")}</span></button>
-          <button type="button" className="btn h-8 px-2.5 py-0 text-xs" onClick={duplicate} disabled={!sel || sel.kind === "caption"} title="⌘D" aria-label={t("stDuplicate")}><Icon name="copy" /></button>
+          <button type="button" className="btn h-8 px-2.5 py-0 text-xs" onClick={duplicate} disabled={!sel || sel.kind === "caption" || sel.kind === "hook"} title="⌘D" aria-label={t("stDuplicate")}><Icon name="copy" /></button>
           <button type="button" className="btn h-8 px-2.5 py-0 text-xs" onClick={remove} disabled={!sel || sel.kind === "caption"} title="Delete" aria-label={t("delete")}><Icon name="trash" /></button>
           <span className="hidden text-xs text-mute sm:inline lg:hidden">{t("stWideScreen")}</span>
           <div className="ml-auto flex items-center gap-2">

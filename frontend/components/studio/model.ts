@@ -1,11 +1,24 @@
-import { Clip, Frame, ImageLayer, Layer, Piece, Sound, StudioDoc, TextLayer, VideoLayer } from "@/lib/api";
+import { Clip, Frame, ImageLayer, Layer, Piece, Sound, StudioDoc, Style, TextLayer, VideoLayer } from "@/lib/api";
 
 export const uid = () => Math.random().toString(36).slice(2, 12);
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 export const FPS = 30;
 
 /** The document as the Studio edits it: the main track is always explicit here (auto pieces filled in). */
-export type Doc = { pieces: Piece[]; auto: boolean; volume: number; layers: Layer[]; audio: Sound[]; frame: Frame | null };
+export type Doc = { pieces: Piece[]; auto: boolean; volume: number; layers: Layer[]; audio: Sound[]; frame: Frame | null; look: Look };
+
+/** Place and size of the captions and the hook headline. They live in the clip's caption settings (shared with
+ *  Quick edit), but are part of the document here so Undo covers them. A missing key means the style's own value. */
+export const LOOK_KEYS = ["x", "y", "cap_scale", "hook_x", "hook_y", "hook_scale"] as const;
+export type Look = { cap: Partial<Pick<Style, (typeof LOOK_KEYS)[number]>>; hook: boolean };
+const lookOf = (clip: Clip): Look => ({
+  cap: Object.fromEntries(LOOK_KEYS.filter((k) => clip.edits.cap?.[k] != null).map((k) => [k, clip.edits.cap![k]])),
+  hook: !!clip.toggles.hook_text,
+});
+/** The look as an edit: keys without a value go back to the style's own. */
+export const lookEdits = (l: Look) => ({
+  cap: Object.fromEntries(LOOK_KEYS.map((k) => [k, l.cap[k] ?? null])), toggles: { hook_text: l.hook },
+});
 
 export function fromClip(clip: Clip): Doc {
   const s = clip.studio;
@@ -13,7 +26,7 @@ export function fromClip(clip: Clip): Doc {
   return {
     pieces: auto ? clip.segments.map(([a, b]) => ({ id: uid(), a, b, speed: 1 })) : s!.pieces!.map((p) => ({ ...p })),
     auto, volume: s?.volume ?? 1, layers: (s?.layers ?? []).map((l) => ({ ...l })), audio: (s?.audio ?? []).map((a) => ({ ...a })),
-    frame: s?.frame ? { ...s.frame } : null,
+    frame: s?.frame ? { ...s.frame } : null, look: lookOf(clip),
   };
 }
 
