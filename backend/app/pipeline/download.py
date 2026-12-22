@@ -1,4 +1,4 @@
-"""Download a YouTube video to this computer with yt-dlp (only for videos the user owns or may use)."""
+"""Download a video (YouTube, or a Twitch / Kick recording) to this computer with yt-dlp (only for videos the user owns or may use)."""
 from __future__ import annotations
 
 import logging
@@ -47,6 +47,7 @@ def youtube(url: str, out_dir: Path, progress: Callable[[float], None] = lambda 
         "js_runtimes": {"node": {}},     # YouTube's player needs a JavaScript runtime to unlock formats
         "retries": 5,
         "fragment_retries": 5,
+        **({} if "youtu" in url else {"concurrent_fragment_downloads": 6}),       # Twitch and Kick recordings are thousands of small parts
         "overwrites": True,
         "match_filter": yt_dlp.utils.match_filter_func("!is_live"),      # a running stream would download forever
     }

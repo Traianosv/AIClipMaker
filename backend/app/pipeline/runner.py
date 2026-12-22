@@ -78,6 +78,14 @@ def enqueue(kind: str, id_: str) -> None:
     _jobs_q.put((kind, id_))      # one analysis at a time: Whisper and ffmpeg need the whole machine
 
 
+def create_job(source_id: str, options: dict) -> dict:
+    jid = db.new_id("job")
+    db.insert("jobs", {"id": jid, "source_id": source_id, "status": "queued", "stage": "queued", "progress": 0,
+                       "stages": {}, "options": options, "created_at": db.now()})
+    enqueue("job", jid)
+    return db.get("jobs", jid)
+
+
 def source_dir(source_id: str) -> Path:
     p = SOURCES / source_id
     p.mkdir(parents=True, exist_ok=True)

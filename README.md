@@ -50,6 +50,11 @@ Everything runs locally; only short text prompts go to the AI model you choose (
 - **Live streams**: paste the link of a stream that is on right now (YouTube, Twitch, or Kick when it lets apps in). It
   goes through what was streamed so far (up to 6 hours), keeps watching, and makes clips in the background until you press
   Stop. Needs about 2–3 GB of disk space per hour at 1080p
+- **Channels**: follow any number of YouTube, Twitch or Kick channels. The app checks them every few minutes, and a new
+  video becomes a project with your saved choices (3, 5 or 10 clips, length, language, style) without a click. It can also
+  watch their live streams. It works as long as the app is running; a switch keeps the Mac from falling asleep.
+- **Reaction framing**: when a creator with a facecam watches something, the clip shows the screen on top and the facecam
+  below. When they talk to the camera, it cuts to their face.
 - **Gaming / stream mode**: a "hype" curve from loudness spikes, on-screen action, live-chat bursts and shouted
   reactions finds the plays worth clipping, even in 6-hour streams
 - Topic search ("find moments about pricing"), clip length presets, 3 / 5 / 10 clips

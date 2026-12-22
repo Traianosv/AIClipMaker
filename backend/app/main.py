@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import shutil
+import sys
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import brands, db, keys, llm, mcp_server, social, studio
+from . import brands, channels, db, keys, llm, mcp_server, social, studio
 from .pipeline import analysis, captions, live, render, runner
 from .pipeline.media import MediaError
 from .settings import CLIPS, FFMPEG, JOBS, SOURCES, UPLOADS, env
@@ -33,6 +34,7 @@ MAX_BYTES = 10 * 1024**3
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     runner.start()
+    channels.start()
     yield
 
 
@@ -192,18 +194,99 @@ class AnalyzeIn(BaseModel):
     live_from: str = "start"          # live streams: start = also what was streamed so far | now
 
 
+def _options(body: AnalyzeIn) -> dict:
+    return {**body.model_dump(), "max_clips": max(1, min(10, body.max_clips)), "topic": (body.topic or "").strip() or None}
+
+
 @app.post("/v1/sources/{sid}/analyze")
 def analyze(sid: str, body: AnalyzeIn):
     src = _404(db.get("sources", sid), "source")
-    opts = body.model_dump()
+    opts = _options(body)
     opts["live"] = src.get("origin") == "live" and not src.get("path")      # already recorded: an ordinary video
-    opts["max_clips"] = max(1, min(10, body.max_clips))
-    opts["topic"] = (body.topic or "").strip() or None
-    jid = db.new_id("job")
-    db.insert("jobs", {"id": jid, "source_id": sid, "status": "queued", "stage": "queued", "progress": 0,
-                       "stages": {}, "options": opts, "created_at": db.now()})
-    runner.enqueue("job", jid)
-    return db.get("jobs", jid)
+    return runner.create_job(sid, opts)
+
+
+# ------------------------------------------------------------------ channels (new videos become projects by themselves)
+
+class ChannelIn(BaseModel):
+    url: str
+    options: AnalyzeIn = AnalyzeIn()
+    live: bool = False                # also watch streams while they are on
+    latest: bool = False              # start with the newest video that is already there
+    rights_attested: bool = False
+
+
+class ChannelPatch(BaseModel):
+    enabled: bool | None = None
+    live: bool | None = None
+    options: AnalyzeIn | None = None
+
+
+class AwakeIn(BaseModel):
+    on: bool
+
+
+@app.get("/v1/channels")
+def list_channels():
+    return {"channels": [channels.view(c) for c in db.query("SELECT * FROM channels ORDER BY created_at DESC")],
+            "awake": channels.keep_awake(), "can_awake": sys.platform == "darwin", "disk_free": shutil.disk_usage(SOURCES).free,
+            "every_s": channels.EVERY_S}
+
+
+@app.post("/v1/channels")
+def add_channel(body: ChannelIn):
+    if not body.rights_attested:
+        raise HTTPException(400, "Confirm that you may use the videos of this channel.")
+    try:
+        return channels.add(body.url, _options(body.options), body.live, body.latest)
+    except channels.ChannelError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.patch("/v1/channels/{cid}")
+def patch_channel(cid: str, body: ChannelPatch):
+    _404(db.get("channels", cid), "channel")
+    kv: dict = {k: int(v) for k in ("enabled", "live") if (v := getattr(body, k)) is not None}
+    if body.options:
+        kv["options"] = _options(body.options)
+    db.update("channels", cid, **kv)
+    channels.poke()
+    return channels.view(db.get("channels", cid))
+
+
+@app.delete("/v1/channels/{cid}")
+def delete_channel(cid: str):
+    """Stop following a channel. The projects made from it stay."""
+    _404(db.get("channels", cid), "channel")
+    channels.remove(cid)
+    return {"ok": True}
+
+
+@app.post("/v1/channels/{cid}/check")
+def check_channel(cid: str):
+    _404(db.get("channels", cid), "channel")
+    channels.check(cid)
+    return channels.view(db.get("channels", cid))
+
+
+class ChannelVideoIn(BaseModel):
+    video: str
+
+
+@app.post("/v1/channels/{cid}/clips")
+def channel_video_clips(cid: str, body: ChannelVideoIn):
+    """Make clips from one video of the list now, even when it was skipped."""
+    ch = _404(db.get("channels", cid), "channel")
+    try:
+        channels.make(ch, body.video)
+    except channels.ChannelError as e:
+        raise HTTPException(400, str(e))
+    return channels.view(ch)
+
+
+@app.post("/v1/keep-awake")
+def set_keep_awake(body: AwakeIn):
+    return {"awake": channels.keep_awake(body.on)}
 
 
 # ------------------------------------------------------------------ jobs

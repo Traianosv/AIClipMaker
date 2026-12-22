@@ -47,6 +47,15 @@ CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY, render_id TEXT, clip_id TEXT, platform TEXT, status TEXT, progress REAL,
   url TEXT, error TEXT, created_at REAL
 );
+CREATE TABLE IF NOT EXISTS channels (
+  id TEXT PRIMARY KEY, url TEXT, platform TEXT, handle TEXT, name TEXT, avatar TEXT, options TEXT,
+  live INTEGER, enabled INTEGER, is_live INTEGER, fails INTEGER, error TEXT, checked_at REAL,
+  rights_attested_at REAL, created_at REAL
+);
+CREATE TABLE IF NOT EXISTS channel_videos (
+  id TEXT PRIMARY KEY, channel_id TEXT, url TEXT, title TEXT, duration_s REAL, state TEXT, note TEXT,
+  job_id TEXT, attempts INTEGER, found_at REAL
+);
 """
 with _lock:
     _conn.executescript(SCHEMA)

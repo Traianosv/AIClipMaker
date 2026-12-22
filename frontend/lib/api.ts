@@ -78,6 +78,16 @@ export type Job = {
     moments?: { start: number; end: number; reason: string }[] };
 };
 
+export type ClipOptions = { content: "talk" | "gaming"; language: string; caption_lang: string; length_preset: string; max_clips: number;
+  caption_style: string; topic: string | null; private: boolean };
+export type ChannelVideo = { id: string; url: string; title: string; duration_s: number | null; note: string | null; found_at: number;
+  state: "waiting" | "project" | "skipped" | "failed" | "removed"; job_id: string | null; job_status: string | null; job_stage: string | null;
+  job_error: string | null; clips: number; is_live: boolean };
+export type Channel = { id: string; url: string; platform: string; handle: string; name: string; avatar: string | null; options: ClipOptions;
+  live: boolean; enabled: boolean; is_live: boolean; error: string | null; checked_at: number | null; next_check: number | null;
+  projects: number; clips: number; videos: ChannelVideo[]; latest: { id: string; title: string } | null };
+export type ChannelList = { channels: Channel[]; awake: boolean; can_awake: boolean; disk_free: number; every_s: number };
+
 export async function api<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const { json, ...rest } = init ?? {};
   let res: Response;

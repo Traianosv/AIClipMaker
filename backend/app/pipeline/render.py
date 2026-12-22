@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -11,10 +12,12 @@ from pathlib import Path
 from typing import Callable
 
 from .. import studio
-from ..settings import FFMPEG
+from ..settings import FFMPEG, SOURCES
 from . import captions as cap
+from . import react
 from .media import MediaError, analyse_visual, detect_facecam, grab_frame
 
+log = logging.getLogger("render")
 OUT_W, OUT_H = 1080, 1920
 
 
@@ -104,6 +107,10 @@ def _frame_filters(layout: dict, src_w: int, src_h: int, out_w: int, out_h: int,
                 f"boxblur=24:2,eq=brightness=-0.12[bg];[fgs]scale={out_w}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2")
     if mode == "center":
         return f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h}"
+    if mode == "react":
+        crop_w = int(src_h * 9 / 16 / 2) * 2
+        face = f"crop={crop_w}:{src_h}:x='{_x_expr(keys_out, src_w, crop_w)}':y=0,scale={out_w}:{out_h}"
+        return react.filters(layout["segs"], layout["cam"], face, src_w, src_h, out_w, out_h, layout["fps"])
     if mode == "custom":
         return _custom_filters(layout["frame"], src_w, src_h, out_w, out_h, layout.get("timed", False))
     if mode == "stream":
@@ -224,9 +231,14 @@ def resolve_layout(clip: dict, source: dict, visual: dict, t0: float, t1: float)
         return {"mode": "stream", "cam": cam, "gx": float(edits["crop_x"]) if edits.get("crop_x") is not None else None, "keys": []}
     if gaming and choice in ("auto", "stream"):
         return {"mode": "fit", "keys": []}       # gameplay without a facecam: whole picture over a blurred fill
+    plan = visual.get("react") if choice == "auto" and edits.get("crop_x") is None else None
+    if plan:             # the crop must also jump wherever the framing changes
+        visual = {**visual, "cuts": sorted({*(visual.get("cuts") or []), *(s["a"] for s in plan["segs"])})}
     auto = crop_path(visual, t0, t1, source["width"], source["height"])
     if auto["mode"] == "center":
         return auto
+    if plan:             # reaction video: the screen and the creator, each when it matters
+        return {"mode": "react", "segs": plan["segs"], "cam": plan["cam"], "keys": auto["keys"] or [(t0, 0.5), (t1, 0.5)]}
     if choice == "fit":
         return {"mode": "fit", "keys": []}
     if edits.get("crop_x") is not None:
@@ -314,6 +326,22 @@ def _visual_for(clip: dict, source: dict, t0: float, t1: float) -> dict:
     return analyse_visual(source["path"], t0, t1)
 
 
+def _react_plan(clip: dict, source: dict, visual: dict, t0: float, t1: float) -> dict | None:
+    """Which moments show the screen and which the creator, for videos with a webcam box in the picture."""
+    edits = clip.get("edits") or {}
+    if edits.get("content") == "gaming" or (edits.get("layout") or "auto") != "auto" or (edits.get("studio") or {}).get("frame"):
+        return None
+    if source["width"] / source["height"] < 1.2:
+        return None
+    try:
+        ov = react.overlay_for(source, SOURCES / source["id"])
+        segs = react.plan(source, ov, visual, t0, t1) if ov else None
+    except Exception as e:          # an extra: the ordinary framing must always work
+        log.warning("reaction framing skipped: %s", e)
+        return None
+    return {"cam": ov["box"], "segs": segs} if segs else None
+
+
 # ------------------------------------------------------------------ ffmpeg runner
 
 def _run_ffmpeg(args: list[str], cwd: Path, total_s: float, progress: Callable[[float], None]) -> None:
@@ -354,9 +382,12 @@ def render_preview(source: dict, clip: dict, out_dir: Path, progress: Callable[[
     t0 = max(0.0, min([clip["start"]] + [p["a"] for p in pieces]) - pad)
     t1 = min(source["duration_s"], max([clip["end"]] + [p["b"] for p in pieces]) + pad)
     visual = _visual_for(clip, source, t0, t1)
+    visual["react"] = _react_plan(clip, source, visual, t0, t1)
     (out_dir / "visual.json").write_text(json.dumps({"t0": t0, "t1": t1, **visual}))
     layout = resolve_layout(clip, source, visual, t0, t1)
     keys = [(round(t - t0, 3), x) for t, x in layout["keys"]]
+    if layout["mode"] == "react":
+        layout |= {"fps": 30, "segs": [{**s, "a": s["a"] - t0, "b": s["b"] - t0} for s in layout["segs"]]}
     vf = _frame_filters(layout, source["width"], source["height"], 540, 960, keys)
     fps = 30
     _run_ffmpeg(["-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", source["path"],
@@ -366,7 +397,8 @@ def render_preview(source: dict, clip: dict, out_dir: Path, progress: Callable[[
     grab_frame(out_dir / "preview.mp4", min(clip["start"] - t0 + 1.0, t1 - t0 - 0.1), out_dir / "thumb.jpg")
     return {"preview_start": t0, "preview_end": t1, "layout": {"mode": layout["mode"], "face_ratio": visual.get("face_ratio"),
                                                               "two_face_ratio": visual.get("two_face_ratio"),
-                                                              "facecam": visual.get("facecam")}}
+                                                              "facecam": visual.get("facecam"),
+                                                              **({"react": visual["react"]} if layout["mode"] == "react" else {})}}
 
 
 # ------------------------------------------------------------------ final render
@@ -444,9 +476,13 @@ def render_final(source: dict, clip: dict, words: list[dict], out_dir: Path,
     seg0, seg1 = min(a for a, _ in tl.segments), max(b for _, b in tl.segments)
     in_start = max(0.0, seg0 - 0.5)
     visual = _visual_for(clip, source, seg0, seg1)
+    visual["react"] = (clip.get("layout") or {}).get("react")       # exactly what the preview showed
     layout = {**resolve_layout(clip, source, visual, seg0, seg1), "timed": True}
     dedup = output_keys(layout["keys"], tl)
     fps = 60 if source.get("fps", 30) >= 50 else 30
+
+    if layout["mode"] == "react":
+        layout |= {"fps": fps, "segs": react.output_segments(layout["segs"], tl)}
 
     n = len(tl.segments)
     g = [f"[0:v]fps={fps},split={n}" + "".join(f"[vs{k}]" for k in range(n)),
@@ -461,6 +497,8 @@ def render_final(source: dict, clip: dict, words: list[dict], out_dir: Path,
     if grade:
         chain.append(grade)
     zooms = _punch_ins(data["chunks"], tl) if tog["punch_in"] else []
+    if layout["mode"] == "react":      # no zoom on the split picture
+        zooms = [(a, b) for a, b in zooms if not any(s["kind"] in ("split", "content") and s["a"] < b and s["b"] > a for s in layout["segs"])]
     if zooms:
         z = "1+0.1*(" + "+".join(f"between(in_time,{a},{b})" for a, b in zooms) + ")"
         chain.append(f"zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={OUT_W}x{OUT_H}:fps={fps}")
